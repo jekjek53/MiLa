@@ -6,6 +6,7 @@ import eyesUrl from "../assets/face/eyes.jpg";
 import mouthUrl from "../assets/face/mouth.jpg";
 import teethUrl from "../assets/face/teeth.png";
 import { MOODS, type Channel, type Mood, type MouthShape, type Pose } from "./expressions";
+import { applyHeadRot, HEAD_FOCAL, makeHeadRot } from "./headTurn";
 
 type Rig = {
   size: number[];
@@ -31,7 +32,6 @@ const [W, H] = rig.size;
 const N = rig.count;
 const JAW = [rig.targets.open[28], rig.targets.open[29]]; // точка 14, внутренний край нижней губы
 const PIVOT = [470, 830];
-const Z_REF = 40;
 const ZOOM = 1.035;
 
 const VERT = `#version 300 es
@@ -117,6 +117,9 @@ export class FaceRig {
   private mood: Mood = "calm";
   private mouth: MouthShape | null = null;
   private pose: Pose = { yaw: 0, pitch: 0, roll: 0, gazeX: 0, gazeY: 0 };
+  private turn = new Float32Array(2);
+  /** Перспектива поворота: больше число — плосче (подбирается по рендеру). */
+  private focal = HEAD_FOCAL;
   private blinkT = -1;
   private nextBlink = 1.6;
   private saccade = [0, 0];
@@ -300,9 +303,9 @@ export class FaceRig {
     this.nodV += (-this.nod * 90 - this.nodV * 13) * dt;
     this.nod += this.nodV * dt * 6;
     const live = talking ? 1.7 : 1;
-    p.yaw = ease(p.yaw, pose.yaw + k * live * (Math.sin(t * 0.53) * 0.014 + Math.sin(t * 1.13 + 1.3) * 0.008), 3);
-    p.pitch = ease(p.pitch, pose.pitch + k * live * (Math.sin(t * 0.71 + 2) * 0.01 + Math.sin(t * 1.57) * 0.005), 3);
-    p.roll = ease(p.roll, pose.roll + k * live * Math.sin(t * 0.39 + 0.7) * 0.006, 2.4);
+    p.yaw = ease(p.yaw, pose.yaw + k * live * (Math.sin(t * 0.53) * 0.038 + Math.sin(t * 1.13 + 1.3) * 0.022), 2.2);
+    p.pitch = ease(p.pitch, pose.pitch + k * live * (Math.sin(t * 0.71 + 2) * 0.018 + Math.sin(t * 1.57) * 0.008), 2.2);
+    p.roll = ease(p.roll, pose.roll + k * live * Math.sin(t * 0.39 + 0.7) * 0.016, 1.8);
     const pitch = p.pitch + this.nod * 0.35 * k;
     const breath = (Math.sin(t * 1.5) * 0.5 + 0.5) * k;
 
@@ -318,20 +321,16 @@ export class FaceRig {
     add("blinkL", bl);
     add("blinkR", bl);
 
-    const cr = Math.cos(p.roll);
-    const sr = Math.sin(p.roll);
+    const rot = makeHeadRot({ yaw: p.yaw, pitch, roll: p.roll }, this.focal);
+    const dv = this.turn; // в update() уже есть t — это время кадра
     const fin = this.final;
     for (let i = 0; i < N; i++) {
       const x = rest[i * 2];
       const y = rest[i * 2 + 1];
       const h = rig.wHead[i];
-      const near = Z_REF - rig.z[i];
-      const px = x - PIVOT[0];
-      const py = y - PIVOT[1];
-      const dx = px * cr - py * sr - px + p.yaw * (near + 60);
-      const dy = px * sr + py * cr - py + pitch * (near + 60) - breath * 1.1;
-      fin[i * 2] = x + dx * h;
-      fin[i * 2 + 1] = y + dy * h - breath * 3.2 * rig.wBody[i];
+      applyHeadRot(rot, x - PIVOT[0], y - PIVOT[1], rig.z[i], dv);
+      fin[i * 2] = x + dv[0] * h;
+      fin[i * 2 + 1] = y + (dv[1] - breath * 1.1) * h - breath * 3.2 * rig.wBody[i];
     }
 
     const gl = this.gl;
