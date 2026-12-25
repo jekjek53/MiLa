@@ -90,7 +90,10 @@ MiLa/
   читаются как fallback, чтобы настройки не сбросились при переименовании.
 - Голос выбирает клиент в каждом запросе (`/api/tts` → `supertonic | yandex |
   elevenlabs`, см. `webapi.TTS_BACKENDS`); `browser` озвучивает сам, через
-  `speechSynthesis`, не обращаясь к серверу.
+  `speechSynthesis`, не обращаясь к серверу. Если поля нет — берётся
+  `TTS_PROVIDER` из `.env`, а по умолчанию бесплатный офлайн `supertonic`.
+  Оговорены и старые имена (`local` → `supertonic`, `cloud` → `elevenlabs`),
+  покрыто `server/test_tts_provider.py`.
 
 ## Известные ограничения
 
