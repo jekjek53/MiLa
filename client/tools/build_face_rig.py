@@ -103,13 +103,30 @@ def eye_contours(pts):
     return out
 
 
+# cv2.imread/imwrite на Windows отдают путь в ANSI-кодировке и молча
+# возвращают None на кириллице — читаем и пишем через bytes.
+def imread(path):
+    try:
+        data = np.fromfile(str(path), dtype=np.uint8)
+    except OSError:
+        return None
+    return cv2.imdecode(data, cv2.IMREAD_COLOR)
+
+
+def imwrite(path, img, params=()):
+    ok, buf = cv2.imencode(Path(path).suffix, img, params)
+    if ok:
+        buf.tofile(str(path))
+    return ok
+
+
 def build(root: Path, out: Path) -> int:
     lm = {k: np.array(v, float) for k, v in json.loads((root / "lm.json").read_text()).items()}
     depth = np.array(json.loads((root / "lmz.json").read_text()), float)
     if "base" not in lm:
         print(f"в {root / 'lm.json'} нет base")
         return 2
-    B = cv2.imread(str(root / "base.png"))
+    B = imread(str(root / "base.png"))
     if B is None:
         print(f"не читается {root / 'base.png'}")
         return 2
@@ -121,7 +138,7 @@ def build(root: Path, out: Path) -> int:
     for name, pts in lm.items():
         if name == "base":
             continue
-        img = cv2.imread(str(root / f"{name}.png"))
+        img = imread(str(root / f"{name}.png"))
         if img is None:
             print(f"  пропуск {name}: кадр не читается")
             continue
@@ -394,13 +411,13 @@ def build(root: Path, out: Path) -> int:
     bx0, by0, bx1, by1 = blink_box
     crop = {"aa": mouth_box, "blink": blink_box, "eyes": [int(ex0), int(ey0), int(ex1), int(ey1)], "mouth": mouth_box}
     q = [cv2.IMWRITE_JPEG_QUALITY, 95]
-    cv2.imwrite(str(out / "base.jpg"), B, [cv2.IMWRITE_JPEG_QUALITY, 93])
-    cv2.imwrite(str(out / "aa.jpg"), A[m1:m3, m0:m2], q)
+    imwrite(str(out / "base.jpg"), B, [cv2.IMWRITE_JPEG_QUALITY, 93])
+    imwrite(str(out / "aa.jpg"), A[m1:m3, m0:m2], q)
     if "blink" in poses:
-        cv2.imwrite(str(out / "blink.jpg"), poses["blink"][0][by0:by1, bx0:bx1], q)
-    cv2.imwrite(str(out / "eyes.jpg"), eyes_img, q)
-    cv2.imwrite(str(out / "mouth.jpg"), low[m1:m3, m0:m2], q)
-    cv2.imwrite(str(out / "teeth.png"), cv2.merge([upper, teeth])[m1:m3, m0:m2])
+        imwrite(str(out / "blink.jpg"), poses["blink"][0][by0:by1, bx0:bx1], q)
+    imwrite(str(out / "eyes.jpg"), eyes_img, q)
+    imwrite(str(out / "mouth.jpg"), low[m1:m3, m0:m2], q)
+    imwrite(str(out / "teeth.png"), cv2.merge([upper, teeth])[m1:m3, m0:m2])
 
     R = lambda x, n=1: np.round(np.asarray(x, float).ravel(), n).tolist()
     rig = {
