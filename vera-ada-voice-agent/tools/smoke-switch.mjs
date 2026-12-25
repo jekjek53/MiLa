@@ -1,0 +1,85 @@
+#!/usr/bin/env node
+/**
+ * Смоук-тест переключения персонажей: Мила -> Вера -> Мила.
+ *
+ *   npm run smoke:switch
+ *   SMOKE_URL=http://127.0.0.1:5199 npm run smoke:switch
+ *
+ * Отделён от smoke.mjs потому что это самый дорогой контур: при смене
+ * персонажа снимается один риг и грузятся ассеты второго (WebGL-текстуры
+ * Веры — несколько мегабайт), а проверяет он только проводку состояния —
+ * что хэндл переключился на живой риг и что WebGL в этом браузере рисуется.
+ *
+ * Ровно здесь тонут две ловушки из smoke-lib.mjs: пустой readback WebGL-канваса
+ * (поэтому сравниваем скриншоты) и хэндл умершего рига после смены персонажа
+ * (поэтому зануляем window.faceRig/robotRig перед переключением).
+ */
+
+import {
+  BASE_KB,
+  changed,
+  openPage,
+  record,
+  rigTurns,
+  selectCharacter,
+  shot,
+  startServer,
+  summary,
+  waitForRig,
+} from "./smoke-lib.mjs";
+
+async function main() {
+  const server = await startServer();
+  const { browser, page, errors } = await openPage(server.url);
+
+  const milaReady = await waitForRig(page, "robotRig");
+  record("Мила: риг стартовый", milaReady);
+
+  const veraReady = await selectCharacter(page, "вера", "faceRig");
+  record("Вера: риг поднялся после переключения", veraReady);
+  const swapped = await page.evaluate(() => ({
+    face: !!window.faceRig,
+    robot: !!window.robotRig,
+  }));
+  record(
+    "переключение сменило активный риг",
+    swapped.face && !swapped.robot,
+    `faceRig=${swapped.face} robotRig=${swapped.robot}`,
+  );
+
+  if (veraReady) {
+    const a = await shot(page, "vera-calm");
+    record("Вера: WebGL-канвас рисуется", a.kb > BASE_KB, `${a.kb} КБ`);
+    // одна поза вместо трёх: геометрия поворота покрыта unit-тестами,
+    // здесь важен сам факт, что риг Веры доживает до кадра
+    await rigTurns(page, "faceRig", "Вера", [["think", "thinking", 6]]);
+    const b = await shot(page, "vera-think");
+    record("Вера: картинка меняется между позами", changed(a, b), `${a.kb} -> ${b.kb} КБ`);
+  }
+
+  const back = await selectCharacter(page, "мила", "robotRig");
+  record("обратно на Милу переключается", back);
+  if (back) {
+    const c = await shot(page, "mila-after-switch");
+    record("Мила после обратного переключения рисует кадр", c.kb > BASE_KB, `${c.kb} КБ`);
+  }
+
+  record(
+    "переключение не порождает ошибок страницы",
+    errors.length === 0,
+    errors.slice(0, 2).join(" | ").slice(0, 240),
+  );
+
+  await browser.close();
+  server.kill();
+  return summary();
+}
+
+main()
+  .then((n) => {
+    if (n) process.exitCode = 1;
+  })
+  .catch((e) => {
+    record("смоук переключения завершился без исключения", false, String(e).slice(0, 300));
+    process.exitCode = 1;
+  });
