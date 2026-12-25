@@ -32,19 +32,23 @@ async function main() {
   const server = await startServer();
   const { browser, page, errors } = await openPage(server.url);
 
-  const milaReady = await waitForRig(page, "robotRig");
-  record("Мила: риг стартовый", milaReady);
+  const milaReady = await waitForRig(page, "faceRig");
+  const milaBundle = await page.evaluate(() => window.faceRig?.bundle?.id ?? null);
+  record("Мила: риг стартовый", milaReady && milaBundle === "mila", `бандл ${milaBundle}`);
 
   const veraReady = await selectCharacter(page, "вера", "faceRig");
   record("Вера: риг поднялся после переключения", veraReady);
+  // оба персонажа теперь на FaceRig, поэтому «сменился риг» = сменился бандл,
+  // а не наличие окна: старый инстанс переписывается конструктором
   const swapped = await page.evaluate(() => ({
-    face: !!window.faceRig,
+    bundle: window.faceRig?.bundle?.id ?? null,
+    disposed: window.faceRig?.dead ?? null,
     robot: !!window.robotRig,
   }));
   record(
-    "переключение сменило активный риг",
-    swapped.face && !swapped.robot,
-    `faceRig=${swapped.face} robotRig=${swapped.robot}`,
+    "переключение сменило бандл рига",
+    swapped.bundle === "vera",
+    `bundle=${swapped.bundle} robotRig=${swapped.robot}`,
   );
 
   if (veraReady) {
@@ -57,8 +61,9 @@ async function main() {
     record("Вера: картинка меняется между позами", changed(a, b), `${a.kb} -> ${b.kb} КБ`);
   }
 
-  const back = await selectCharacter(page, "мила", "robotRig");
-  record("обратно на Милу переключается", back);
+  const back = await selectCharacter(page, "мила", "faceRig");
+  const backBundle = await page.evaluate(() => window.faceRig?.bundle?.id ?? null);
+  record("обратно на Милу переключается", back && backBundle === "mila", `бандл ${backBundle}`);
   if (back) {
     const c = await shot(page, "mila-after-switch");
     record("Мила после обратного переключения рисует кадр", c.kb > BASE_KB, `${c.kb} КБ`);

@@ -3,6 +3,7 @@ import { CHARACTERS, type CharacterId } from "../characters";
 import type { FaceController } from "./FaceController";
 import { FaceRig } from "./FaceRig";
 import { RobotRig } from "./RobotRig";
+import { BUNDLES } from "./rigBundle";
 
 type Props = { characterId: CharacterId; onReady: (rig: FaceController | null) => void; label: string };
 
@@ -15,7 +16,9 @@ export function AgentFace({ characterId, onReady, label }: Props) {
     let rig: FaceController | null = null;
     setLive(false);
     try {
-      rig = characterId === "mila" ? new RobotRig(ref.current!) : new FaceRig(ref.current!);
+      // Mesh, если для персонажа собран бандл; иначе — 2D-патчи.
+      const bundle = BUNDLES[characterId];
+      rig = bundle ? new FaceRig(ref.current!, bundle) : new RobotRig(ref.current!);
       const instance = rig;
       instance.start()
         .then(() => {

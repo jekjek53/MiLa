@@ -61,7 +61,7 @@ async function main() {
   const server = await startServer();
   const { browser, page, errors } = await openPage(server.url, MIC_FAKE);
 
-  const ready = await waitForRig(page, "robotRig") && (await waitForAgent(page));
+  const ready = (await waitForRig(page, "faceRig")) && (await waitForAgent(page));
   record("Мила: риг и стор доступны", ready);
   if (!ready) {
     await browser.close();

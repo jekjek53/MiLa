@@ -1,3 +1,10 @@
+import rigMila from "../assets/mila/rig.json";
+import milaAa from "../assets/mila/aa.jpg";
+import milaBase from "../assets/mila/base.jpg";
+import milaBlink from "../assets/mila/blink.jpg";
+import milaEyes from "../assets/mila/eyes.jpg";
+import milaMouth from "../assets/mila/mouth.jpg";
+import milaTeeth from "../assets/mila/teeth.png";
 import rigVera from "../assets/face/rig.json";
 import aaVera from "../assets/face/aa.jpg";
 import baseVera from "../assets/face/base.jpg";
@@ -53,4 +60,15 @@ export const VERA: RigBundle = {
   eyeSplit: 476,
 };
 
-export const BUNDLES: Record<string, RigBundle> = { vera: VERA };
+export const MILA: RigBundle = {
+  id: "mila",
+  rig: rigMila as unknown as Rig,
+  images: [milaBase, milaAa, milaBlink, milaEyes, milaMouth, milaTeeth],
+  // центр поворота головы — шея под подбородком, eyeSplit — середина между глаз
+  pivot: [457, 836],
+  zoom: 1.05,
+  eyeSplit: 459,
+};
+
+/** Персонаж без записи здесь рисуется патчами (RobotRig) — выбор в AgentFace. */
+export const BUNDLES: Record<string, RigBundle> = { vera: VERA, mila: MILA };

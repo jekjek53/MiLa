@@ -14,6 +14,7 @@
 import {
   BASE_KB,
   PHASES_FULL,
+  settle,
   changed,
   openPage,
   record,
@@ -35,14 +36,73 @@ async function main() {
   const { browser, page, errors } = await openPage(server.url);
   record("страница собрана: канвас и переключатель персонажей", true);
 
-  const ready = await waitForRig(page, "robotRig");
-  record("Мила: риг инициализирован", ready);
+  // Мила на mesh-риге: бандл собирается из src/assets/mila, окно — faceRig
+  const ready = await waitForRig(page, "faceRig");
+  const identity = await page.evaluate(() => ({
+    bundle: window.faceRig?.bundle?.id ?? null,
+    channels: window.faceRig?.channels?.length ?? 0,
+  }));
+  record("Мила: риг инициализирован", ready, `бандл ${identity.bundle}, каналов ${identity.channels}`);
   if (ready) {
     const a = await shot(page, "mila-calm");
     record("Мила: кадр не пустой", a.kb > BASE_KB, `${a.kb} КБ`);
-    await rigTurns(page, "robotRig", "Мила", PHASES_FULL);
+    await rigTurns(page, "faceRig", "Мила", PHASES_FULL);
     const b = await shot(page, "mila-think");
     record("Мила: картинка меняется между позами", changed(a, b), `${a.kb} -> ${b.kb} КБ`);
+
+    // Мимика: канал обязан доходить до сетки. По скриншотам это не проверить —
+    // лицо непрерывно дышит, два кадра различаются всегда; читаем rest. Ждём по
+    // времени симуляции, а не по часам: на swiftshader rAF идёт ~7 кадров/с.
+    // Мимика: канал обязан дождаться сетки. По скриншотам это не проверить —
+    // лицо непрерывно дышит, два кадра различаются всегда; читаем rest. Ждём по
+    // времени симуляции: на swiftshader rAF идёт ~7 кадров/с. Моргание на время
+    // замеров глушится (nextBlink — private только для TypeScript): случайное
+    // моргание внутри окна замера давало «browUp 21.5 px» на цели, урезанной до
+    // 2%, — тест был зелёным на мёртвой цели.
+    const arm = () =>
+      page.evaluate(() => {
+        window.faceRig.blinkT = -1;
+        window.faceRig.nextBlink = 1e9;
+      });
+    const snap = () => page.evaluate(() => Array.from(window.faceRig.rest));
+    const clear = () =>
+      page.evaluate(() => {
+        for (const c of window.faceRig.channels) window.faceRig.setChannel(c, null);
+      });
+    const floor = { open: 8, smile: 4, browUp: 3, pucker: 8 };
+    for (const [ch, min] of Object.entries(floor)) {
+      await clear();
+      await settle(page, "faceRig", 0.9);
+      await arm();
+      const a0 = await snap();
+      const moved = await page.evaluate((c) => {
+        const rig = window.faceRig.bundle.rig;
+        const t = rig.targets[c];
+        let k = 0;
+        for (let i = 0; i < rig.count; i++) if (Math.hypot(t[2 * i], t[2 * i + 1]) > 0.5) k++;
+        return k;
+      }, ch);
+      await page.evaluate((c) => window.faceRig.setChannel(c, 1), ch);
+      await settle(page, "faceRig", 1.3);
+      await arm();
+      const a1 = await snap();
+      let peak = 0;
+      for (let i = 0; i < a0.length; i++) peak = Math.max(peak, Math.abs(a1[i] - a0[i]));
+      record(
+        `Мила: канал «${ch}» двигает сетку (≥${min} px, опора ${moved} вершин)`,
+        peak >= min && moved >= 20,
+        `${peak.toFixed(1)} px`,
+      );
+    }
+    await clear();
+    await settle(page, "faceRig", 0.9);
+    const before = await snap();
+    await page.evaluate(() => window.faceRig.blink());
+    await settle(page, "faceRig", 0.1);
+    const during = await snap();
+    let bl = 0;
+    for (let i = 0; i < before.length; i++) bl = Math.max(bl, Math.abs(during[i] - before[i]));
+    record("Мила: моргание двигает сетку (≥2 px)", bl >= 2, `${bl.toFixed(1)} px`);
   }
 
   record("нет ошибок страницы", errors.length === 0, errors.slice(0, 2).join(" | ").slice(0, 240));

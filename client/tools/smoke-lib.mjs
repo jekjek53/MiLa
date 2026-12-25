@@ -43,6 +43,13 @@ export const ROOT = new URL("..", import.meta.url).pathname;
 export const OUT = mkdtempSync(join(tmpdir(), "mila-smoke-"));
 export const BASE_KB = 25; // пустой канвас сжимается в килобайты, живой портрет — в сотни
 export const SETTLE = 1800; // позе нужно дойти до цели: ease 2.8 => 99% за 1.6 c
+/**
+ * Сколько времени *симуляции* должно пройти, чтобы поза сошлась. Настенный
+ * часы не годятся: на swiftshader rAF идёт ~7 кадров/с, и из 1.8 c реального
+ * времени в модели проходит ~0.7 c — поза замерается на полпути (из-за этого
+ * «listen» давал -2.7° вместо -5.7°).
+ */
+export const SIM_SETTLE = 2.2;
 
 const results = [];
 let t0 = Date.now();
@@ -180,6 +187,21 @@ const setPhase = ([p, h, m]) => {
   return agent.shown();
 };
 
+/** Ждём, пока риг докрутится: по внутреннему времени, а не по часам. */
+export async function settle(page, handle, seconds = SIM_SETTLE) {
+  const t0 = await page.evaluate((h) => Number(window[h]?.time ?? 0), handle);
+  if (!t0) {
+    await page.waitForTimeout(SETTLE); // риг не ведёт времени — остаёмся на старых 1.8 c
+    return;
+  }
+  const deadline = Date.now() + 12000;
+  while (Date.now() < deadline) {
+    const now = Number(await page.evaluate((h) => window[h]?.time ?? 0, handle));
+    if (now - t0 >= seconds) break;
+    await page.waitForTimeout(120);
+  }
+}
+
 /**
  * Прогоняет фазы через стор приложения и меряет угол головы.
  * thinking -> «think», listening -> «listen»; для idle поза берётся из held.
@@ -197,7 +219,7 @@ export async function rigTurns(page, handle, name, phases) {
       record(`${name}: фаза переключается стором приложения`, false, String(e).slice(0, 120));
       return;
     }
-    await page.waitForTimeout(SETTLE);
+    await settle(page, handle);
     const [shown, yaw] = await page.evaluate(([h]) => {
       const rig = window[h];
       return [
