@@ -1,9 +1,12 @@
 import os
+import sys
 import time
 
 import httpx
 
-KEY = "sk-mp-nVgZS538BiKLhNL0EH7U94gnL8htCW7TCqatFFIBEhY"
+KEY = os.environ.get("SPRUTDOCK_API_KEY", "").strip()
+if not KEY:
+    sys.exit("Нужен SPRUTDOCK_API_KEY в окружении (см. server/.env.example)")
 H = {"Authorization": "Bearer " + KEY}
 OUT = os.path.join(os.path.dirname(__file__), "voice_samples")
 os.makedirs(OUT, exist_ok=True)

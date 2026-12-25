@@ -215,7 +215,7 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Pipecat eval artifacts
+# eval/dev артефакты
 *.eval.log
 *.debug.log
 

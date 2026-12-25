@@ -1,112 +1,98 @@
-# digital-friend
+# MiLa
 
-A Pipecat AI voice agent built with a cascade pipeline (STT → LLM → TTS).
+Разговорный агент с живыми портретами: веб-клиент на React, сервер на FastAPI,
+память в SQLite. Два персонажа — **Вера** и **Мила** — отличаются и лицом, и
+манерой речи; реплика озвучивается, портрет реагирует на фазу разговора
+(слушает, думает, говорит).
 
-## Configuration
+## Как это устроено
 
-- **Bot Type**: Web
-- **Transport(s)**: SmallWebRTC
-- **Pipeline**: Cascade
-  - **STT**: Whisper (Local)
-  - **LLM**: OpenAI
-  - **TTS**: Piper
-
-## Setup
-
-### Server
-
-1. **Navigate to server directory**:
-
-   ```bash
-   cd server
-   ```
-
-2. **Install dependencies**:
-
-   ```bash
-   uv sync
-   ```
-
-3. **Configure environment variables**:
-
-   ```bash
-   cp .env.example .env
-   # Edit .env and add your API keys
-   ```
-
-4. **Run the bot**:
-
-   ```bash
-   uv run bot.py
-   ```
-
-   The runner serves every transport; the caller selects which one (a web/mobile
-   client picks its transport when it connects; a telephony provider connects to
-   `/ws`). To talk to the bot locally, open http://localhost:7860/client. It runs
-   over SmallWebRTC, a dev dependency that the Docker image (`uv sync --no-dev`)
-   leaves out.
-
-## Project Structure
+Два независимых контура, общего у них только формат HTTP-контракта:
 
 ```
-digital-friend/
-├── server/              # Python bot server
-│   ├── bot.py           # Main bot implementation
-│   ├── pyproject.toml   # Python dependencies
-│   ├── .env.example     # Environment variables template
-│   ├── .env             # Your API keys (git-ignored)
-│   └── ...
-├── .gitignore           # Git ignore patterns
-└── README.md            # This file
+браузер: Web Speech API (STT)  ->  client (React)  ->  POST /api/chat, /api/tts
+                                                             |
+сервер:  FastAPI (app.py)  ->  webapi.py  ->  LLM (СпрутДок, OpenAI-совместимый)
+                                 |  \->  TTS: elevenlabs | yandex | supertonic
+                                 \----->  memory.py (SQLite: реплики, факты, компакция)
 ```
-## Building with an AI coding agent
 
-This project is ready for Claude Code, Codex, or another coding agent: `AGENTS.md` tells the agent how to extend, run, and test this bot.
+- **STT** — браузерный `SpeechRecognition`; на сервере распознавания нет.
+- **LLM** — `SPRUTDOCK_MODEL` через OpenAI-совместимый шлюз (`webapi._llm`).
+- **TTS** — три бэкенда на выбор клиента: облачный ElevenLabs, Яндекс SpeechKit,
+  Supertonic 3 офлайн.
+- **Память** — `server/memory.py`: диалог, вытащенные факты, «обида» на грубость.
+  Компакция включается на `COMPACT_AT = 42` реплики, последние
+  `KEEP_VERBATIM = 18` хранятся дословно, жёсткий потолок `HARD_MESSAGES_CAP = 400`.
+- **Лицо** — `client/src/face/`: WebGL-меж Веры строится из фотографий
+  (`tools/build_rig.py`), Мила рисуется фотографическими патчами на 2D-канвасе.
+  Поза головы следует за фазой разговора, не за случайным блужданием.
 
-### The Context Hub
+## Запуск
 
-The **Pipecat Context Hub** is a local index of Pipecat docs, examples, and API source that your agent queries over MCP, so it writes current APIs instead of outdated ones from its training data. `pipecat init` registers its MCP server with the coding agents it finds, unless you passed `--no-context-hub`; if yours isn't set up, run `pipecat context-hub install --no-refresh`. Build the index once, before your first session (a few minutes and about 900 MB):
+### Сервер
 
 ```bash
-pipecat context-hub refresh
+cd server
+cp .env.example .env      # ключи: SPRUTDOCK_API_KEY и, при нужде, YANDEX_API_KEY
+uv sync
+uv run uvicorn app:app --host 0.0.0.0 --port 7860
 ```
 
-The MCP server won't start against an empty index, and MCP servers load at session start, so restart a session that was already open. Re-run the same command after you upgrade Pipecat to pick up newer content. For an editor without a CLI, such as Cursor, VS Code, or Zed, `pipecat context-hub install --print-config` prints the config to paste. See the [Pipecat Context Hub docs](https://docs.pipecat.ai/api-reference/context-hub) for the full setup.
+### Клиент
 
-### Your first prompt: write a spec, not a wish
-
-Your transport and services are already in place, so describe what the bot should do. A prompt like this gets a working bot on the first pass. Copy it and edit:
-
-```text
-Make this bot a voice assistant for my flower shop, Field & Flower, that
-takes customer orders.
-
-The bot should be able to:
-  - list the available bouquets
-  - check if a specific flower is in stock
-  - add a flower to the order
-  - get a summary of the order
-  - set the delivery details
-  - place the order
-  - end the conversation
-
-When the conversation starts, the bot greets the user with exactly:
-"This is Field & Flower, your local flower shop. How can I help you today?"
-
-This is a demo: use a mock backend for the flower data, and "place the
-order" only needs to log the order.
+```bash
+cd vera-ada-voice-agent
+npm install
+npm run dev               # http://localhost:5173, сервер ищется на VITE_API_BASE
 ```
 
-- **List the capabilities.** Each line becomes a tool the bot can call; vague verbs become vague tools.
-- **Quote wording that matters.** If a greeting, name, or phrase must be exact, give it verbatim; otherwise the LLM improvises.
-- **Say what's mock and what's real**, so the agent builds the backend you asked for and nothing more.
-- **Change services or transports in plain words** ("use a different TTS"); the agent swaps them in the existing bot.
+`VITE_API_BASE` по умолчанию `http://localhost:7860` (`src/settings.ts`).
 
-Once the first version works, iterate one feature at a time. It stops and asks for API keys rather than inventing them.
+## Проверки
 
-## Learn More
+| Команда | Что покрывает |
+|---|---|
+| `npm run typecheck` | типы клиента |
+| `npm test` | юнит-тесты геометрии поворота головы (`src/face/headTurn.test.ts`) |
+| `npm run smoke` | полным контуром: страница, риг Милы, поворот головы по фазе (~35 c) |
+| `npm run smoke:switch` | переключение Мила ↔ Вера, WebGL-кадр Веры (~20 c) |
+| `npm run build` | продакшн-бандл (single-file) |
+| `uv run ruff check .` | стиль сервера |
+| `uv run pytest` | контракт `/api/*` и синхронизация памяти (`test_memory_sync.py`) |
 
-- [Pipecat Documentation](https://docs.pipecat.ai/)
-- [Pipecat GitHub](https://github.com/pipecat-ai/pipecat)
-- [Pipecat Examples](https://github.com/pipecat-ai/pipecat-examples)
-- [Discord Community](https://discord.gg/pipecat)
+Оба смоука умеют идти по уже запущенному dev-серверу:
+`SMOKE_URL=http://127.0.0.1:5199 npm run smoke`.
+
+## Структура
+
+```
+MiLa/
+├── server/                 # Python: FastAPI, память, LLM/TTS
+│   ├── app.py              # точка входа (собирает приложение, грузит .env)
+│   ├── webapi.py           # /api/chat, /api/tts, /api/memory
+│   ├── memory.py           # SQLite: реплики, факты, компакция
+│   ├── voice_config.py     # провайдер TTS и объём ответов
+│   └── pyproject.toml      # зависимости (uv)
+└── vera-ada-voice-agent/   # React-клиент (vite)
+    ├── src/face/           # риг Веры (WebGL), риг Милы (2D-патчи), выражения
+    ├── src/agent/          # фаза разговора, микрофон, речь, обращение к серверу
+    ├── src/assets/         # портреты, rig.json, патчи
+    └── tools/              # сборка ригов из фотографий, смоук-тесты
+```
+
+## Конфигурация
+
+- `server/.env` — ключи и модель (см. `server/.env.example`).
+- `server/voice_config.json` — выбранный в панели голос и объём ответов;
+  файл в репозитории, это состояние рантайма.
+- Настройки клиента — в `localStorage` (`vera-agent-voice-v1`,
+  `vera-agent-character-v1`).
+
+## Известные расхождения
+
+- Клиент выбирает голос значениями `local | yandex | cloud`, сервер ждёт ключи
+  бэкенда (`supertonic | yandex | elevenlabs`) — соответствие наводится в
+  `webapi.TTS_BACKENDS`, но названия различаются.
+- `/api/memory/clear` и CORS `allow_origins=["*"]`: сервер задуман как локальный,
+  наружу без аутентификации выставлять нельзя.

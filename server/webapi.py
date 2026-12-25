@@ -1,6 +1,6 @@
-"""HTTP-API для веб-фронта (vera-ada-voice-agent на localhost:5200).
+"""HTTP-API для веб-фронта (клиент MiLa на vite dev-сервере).
 
-Роуты регистрируются в том же FastAPI-приложении, что и клиент Pipecat:
+Роуты навешиваются на FastAPI-приложение из ``app.py``:
 
     POST /api/chat  — ответ языковой модели (СпрутДок, deepseek-v4-flash)
     POST /api/tts   — синтез речи, провайдер из тела запроса
