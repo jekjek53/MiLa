@@ -237,18 +237,32 @@ _BACKGROUND: set[asyncio.Future] = set()
 def _conversation(incoming: list[dict]) -> tuple[list[dict], list[dict]]:
     """Диалог для модели и что сохранить после ответа.
 
-    Сервер — источник истины: хвост памяти плюс свежее сообщение. Если памяти
-    ещё нет или она отстаёт от клиентской истории, берём историю клиента.
+    Источник истины — память сервера: в модель уходит её хвост плюс свежая
+    реплика клиента, и ровно эта реплика возвращается второй частью кортежа.
+
+    Число строк в ``messages`` больше не сравнивается с индексом в клиентской
+    истории. ``_compact_memory`` удаляет старые строки, поэтому «сколько строк
+    сохранено» и «сколько реплик уже учтено» — разные величины: после первой же
+    компактации старая ветка брала ``incoming[stored:]`` и записывала заново
+    половину диалога (28 строк на один ход вместо двух), переписывая ``ts`` у
+    уже сохранённых реплик.
+
+    Когда памяти нет (первый запуск или сброс кнопкой), из истории клиента
+    берётся не больше одной последней реплики агента — то приветствие, которое
+    он уже показал в чате. Остальное не восстанавливается: после «Очистить
+    память» пустой контекст и есть ожидаемый результат.
     """
-    prior = len(incoming) - 1
-    stored = memory.count_messages()
-    if stored >= prior:
-        tail = [
-            {"role": role, "content": text}
-            for role, text in memory.recent(memory.KEEP_VERBATIM)
-        ]
-        return [*tail, incoming[-1]], [incoming[-1]]
-    return incoming[-20:], incoming[stored:]
+    tail = [
+        {"role": role, "content": text}
+        for role, text in memory.recent(memory.KEEP_VERBATIM)
+    ]
+    last = incoming[-1]
+    if tail:
+        return [*tail, last], [last]
+    previous = incoming[-2] if len(incoming) > 1 else None
+    if previous is not None and previous["role"] == "assistant":
+        return [previous, last], [previous, last]
+    return [last], [last]
 
 
 def _remember(incoming: list[dict], reply: str) -> None:
