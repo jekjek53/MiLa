@@ -37,6 +37,20 @@ const LOOKS: Record<Mood, Look> = {
   read: { smile: .14, concern: .18, surprise: 0 },
 };
 
+// Поза головы по фазе разговора. Без этого поворот остаётся случайным
+// блужданием: «think» и «listen» ничем не отличались бы от «calm», и голова
+// не читалась бы как часть реплики. yaw в радианах, dy в пикселях портрета.
+const POSES: Record<Mood, { yaw: number; tilt: number; dy: number }> = {
+  calm: { yaw: -0.022, tilt: -0.004, dy: 0 },
+  smile: { yaw: 0.03, tilt: 0.006, dy: -2 },
+  surprise: { yaw: 0.02, tilt: 0.012, dy: -6 },
+  concern: { yaw: -0.055, tilt: -0.016, dy: 2 },
+  think: { yaw: 0.19, tilt: 0.022, dy: 5 },
+  serious: { yaw: -0.035, tilt: -0.006, dy: 0 },
+  listen: { yaw: -0.1, tilt: -0.03, dy: 0 },
+  read: { yaw: 0.075, tilt: 0.004, dy: 7 },
+};
+
 const load = (src: string): Promise<HTMLImageElement> =>
   new Promise((resolve, reject) => {
     const image = new Image();
@@ -56,7 +70,10 @@ const smooth = (value: number) => {
 // а не как наклон картинки.
 const HEAD_X = 448; // вертикальная ось поворота
 const HEAD_Y = 560; // центр проекции по вертикали
-const PERSP = 1400; // дистанция точки зрения: больше — поворот мягче
+// Дистанция точки зрения. 1400 давал разницу масштабов краёв ~1.4% (2-4 px) —
+// глаз не считывал это как перспективу, лицо скользило картинкой. 1050 поднимает
+// сжатие дальнего края до ~7%, и полоса ближе к виску заметно у́же дальней.
+const PERSP = 1050;
 
 function yawScale(x: number, yaw: number) {
   return PERSP / (PERSP - (x - HEAD_X) * Math.sin(yaw));
@@ -95,7 +112,9 @@ export class RobotRig implements FaceController {
   private talk = 0;
   private nod = 0;
   private gazeAt = 1.2;
-  private gazeTarget = { yaw: 0, roll: 0, x: 0, y: 0 };
+  /** Случайная часть позы; к ней прибавляется удержание от текущей фазы. */
+  private drift = { yaw: 0, roll: 0, x: 0, y: 0 };
+  private poseBias = POSES.calm;
   private pose = { yaw: 0, roll: 0, x: 0, y: 0 };
 
   constructor(canvas: HTMLCanvasElement) {
@@ -104,6 +123,7 @@ export class RobotRig implements FaceController {
     const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) throw new Error("Canvas 2D недоступен");
     this.ctx = ctx;
+    if (import.meta.env.DEV) (window as unknown as { robotRig: RobotRig }).robotRig = this;
   }
 
   async start() {
@@ -138,6 +158,7 @@ export class RobotRig implements FaceController {
 
   setMood(mood: Mood) {
     this.mood = mood;
+    this.poseBias = POSES[mood];
   }
 
   setMouth(shape: MouthShape | null) {
@@ -167,7 +188,8 @@ export class RobotRig implements FaceController {
     this.round = ease(this.round, m ? clamp(m.pucker * .95 - m.wide * .32) : 0, 7.5, dt);
 
     this.updatePose(dt);
-    if (this.reduceMotion) return;
+    // Моргание оставляем и под prefers-reduced-motion: это локальное движение
+    // вектора, а без него лицо читается как неподвижная фотография.
     this.nextBlink -= dt;
     if (this.nextBlink <= 0 && this.blinkAt < 0) this.blinkAt = 0;
     if (this.blinkAt < 0) return;
@@ -184,23 +206,27 @@ export class RobotRig implements FaceController {
     this.talk = ease(this.talk, this.mouth ? 1 : 0, 6, dt);
     this.nod = ease(this.nod, 0, 3.2, dt);
 
-    // Поворот головы в сторону: раз в несколько секунд взгляд уходит на другой угол.
+    // Поза головы = удержание от фазы разговора + медленный случайный дрейф.
+    // Дрейф держим отдельно и целимся суммой: иначе смена фазы попала бы в
+    // позу только на следующем переприцеливании (раз в 1.8-4.6 с) и «think»
+    // выглядел бы как «calm» ровно в те моменты, когда он и нужен.
     this.gazeAt -= dt;
     if (this.gazeAt <= 0) {
-      const talking = this.mouth ? 1 : .75;
-      this.gazeAt = 1.6 + Math.random() * 2.6;
-      this.gazeTarget = {
-        yaw: (Math.random() - .5) * .2 * talking,
-        roll: (Math.random() - .5) * .02 * talking,
-        x: (Math.random() - .5) * 12 * talking,
-        y: (Math.random() - .5) * 10 * talking,
+      const talking = this.mouth ? 1 : 0.75;
+      const jitter = this.reduceMotion ? 0.35 : 1;
+      this.gazeAt = 1.8 + Math.random() * 2.8;
+      this.drift = {
+        yaw: (Math.random() - .5) * .10 * talking * jitter,
+        roll: (Math.random() - .5) * .014 * talking * jitter,
+        x: (Math.random() - .5) * 12 * talking * jitter,
+        y: (Math.random() - .5) * 10 * talking * jitter,
       };
     }
     // Поворот делаем медленно — голова не дёргается, а переходит.
-    this.pose.yaw = ease(this.pose.yaw, this.gazeTarget.yaw, 2.6, dt);
-    this.pose.roll = ease(this.pose.roll, this.gazeTarget.roll, 4.5, dt);
-    this.pose.x = ease(this.pose.x, this.gazeTarget.x, 5, dt);
-    this.pose.y = ease(this.pose.y, this.gazeTarget.y, 5, dt);
+    this.pose.yaw = ease(this.pose.yaw, this.poseBias.yaw + this.drift.yaw, 2.8, dt);
+    this.pose.roll = ease(this.pose.roll, this.poseBias.tilt + this.drift.roll, 4.5, dt);
+    this.pose.x = ease(this.pose.x, this.drift.x, 5, dt);
+    this.pose.y = ease(this.pose.y, this.poseBias.dy + this.drift.y, 5, dt);
   }
 
   private blinkWeight() {
@@ -248,16 +274,21 @@ export class RobotRig implements FaceController {
     const ctx = this.ctx;
     const px = 448;
     const py = 560;
-    const wob = this.reduceMotion ? 0 : 1;
-    const breath = Math.sin(this.clock * 1.05) * wob;
+    // prefers-reduced-motion: убиваем непрерывное покачивание, но позу от фазы
+    // оставляем — раньше обнуление амплитуды превращало портрет в фотографию.
+    const idle = this.reduceMotion ? 0 : 1;
+    const nodK = this.reduceMotion ? 0.35 : 1;
+    const breath = Math.sin(this.clock * 1.05) * idle;
+    const yaw = this.pose.yaw + Math.sin(this.clock * 2.9) * .014 * this.talk * idle;
     // Запас по масштабу: поворот и смещения не должны открывать пустоту по краям.
-    const zoom = 1.06 + breath * .0012 + this.talk * .004;
-    const yaw = wob * (this.pose.yaw + Math.sin(this.clock * 2.9) * .014 * this.talk);
-    const roll = this.pose.roll * wob
-      + this.nod * .014
-      + Math.sin(this.clock * 4.6) * .006 * this.talk * wob;
-    const dx = this.pose.x * wob + Math.sin(this.clock * 3.4) * 2.4 * this.talk * wob;
-    const dy = this.pose.y * wob + breath * 2 + this.nod * 7 + Math.sin(this.clock * 5.8) * 1.6 * this.talk * wob;
+    // Дальний край при PERSP=1050 уезжает внутрь примерно на 45 px на каждые
+    // 0.2 rad, поэтому запас растёт вместе с yaw — иначе по краям виден фон.
+    const zoom = 1.06 + breath * .0012 + this.talk * .004 + Math.abs(yaw) * .22;
+    const roll = this.pose.roll
+      + this.nod * .014 * nodK
+      + Math.sin(this.clock * 4.6) * .006 * this.talk * idle;
+    const dx = this.pose.x + Math.sin(this.clock * 3.4) * 2.4 * this.talk * idle;
+    const dy = this.pose.y + breath * 2 + this.nod * 7 * nodK + Math.sin(this.clock * 5.8) * 1.6 * this.talk * idle;
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = this.bg;

@@ -8,6 +8,13 @@ import { loadSettings, saveSettings, type VoiceSettings } from "../settings";
 import { russianVoice, Speaker, type Segment } from "./speech";
 
 export type Phase = "idle" | "listening" | "thinking" | "speaking";
+
+/** Отладочный хэндл: управление разговором из консоли и смоук-теста (только dev). */
+type AgentDebug = {
+  setPhase: (phase: Phase) => void;
+  setHeld: (mood: Mood | null) => void;
+  shown: () => Mood;
+};
 export type Message =
   | { id: number; role: "user"; text: string }
   | { id: number; role: "agent"; speaker: CharacterId; segments: Segment[] };
@@ -69,6 +76,18 @@ export function useAgent() {
   const shownRef = useRef(shown);
   shownRef.current = shown;
   useEffect(() => rig.current?.setMood(shown), [shown]);
+
+  // DEV-контур: смоук-тест переключает фазу тем же путём, что и UI. Напрямую
+  // дёргать rig.setMood бесполезно — этот эффект перезапишет её своим shown,
+  // а через 4.5 с mood вообще сбрасывается на calm.
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const w = window as unknown as { faceAgent?: AgentDebug };
+    w.faceAgent = { setPhase, setHeld, shown: () => shownRef.current };
+    return () => {
+      w.faceAgent = undefined;
+    };
+  }, [setPhase, setHeld]);
 
   const attach = useCallback((r: FaceController | null) => {
     rig.current = r;
