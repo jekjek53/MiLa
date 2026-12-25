@@ -1,46 +1,14 @@
-import rigData from "../assets/face/rig.json";
-import baseUrl from "../assets/face/base.jpg";
-import aaUrl from "../assets/face/aa.jpg";
-import blinkUrl from "../assets/face/blink.jpg";
-import eyesUrl from "../assets/face/eyes.jpg";
-import mouthUrl from "../assets/face/mouth.jpg";
-import teethUrl from "../assets/face/teeth.png";
 import { MOODS, type Channel, type Mood, type MouthShape, type Pose } from "./expressions";
 import { applyHeadRot, HEAD_FOCAL, makeHeadRot } from "./headTurn";
-
-type Rig = {
-  size: number[];
-  crop: Record<string, number[]>;
-  count: number;
-  pos: number[];
-  uvA: number[];
-  uvK: number[];
-  z: number[];
-  wA: number[];
-  wK: number[];
-  wHead: number[];
-  wBody: number[];
-  iris: number[][];
-  targets: Record<string, number[]>;
-  skin: number[];
-  eyes: number[];
-  mouth: number[];
-};
-
-const rig = rigData as unknown as Rig;
-const [W, H] = rig.size;
-const N = rig.count;
-const JAW = [rig.targets.open[28], rig.targets.open[29]]; // точка 14, внутренний край нижней губы
-const PIVOT = [470, 830];
-const ZOOM = 1.035;
+import { VERA, type Rig, type RigBundle } from "./rigBundle";
 
 const VERT = `#version 300 es
 in vec2 aFinal; in vec2 aRest; in vec2 aBase; in vec2 aUvA; in vec2 aUvK; in float aWA; in float aWK;
-uniform vec2 uSize; uniform float uZoom; uniform vec2 uBlink;
+uniform vec2 uSize; uniform float uZoom; uniform vec2 uBlink; uniform float uEyeSplit;
 out vec2 vRest; out vec2 vB; out vec2 vA; out vec2 vK; out float vWA; out float vWK;
 void main(){
   vRest=aRest; vB=aBase; vA=aUvA; vK=aUvK; vWA=aWA;
-  vWK=aWK*(aBase.x<476. ? uBlink.x : uBlink.y);
+  vWK=aWK*(aBase.x<uEyeSplit ? uBlink.x : uBlink.y);
   vec2 c=(aFinal/uSize*2.-1.)*uZoom;
   gl_Position=vec4(c.x,-c.y,0.,1.);
 }`;
@@ -50,7 +18,7 @@ precision highp float;
 in vec2 vRest; in vec2 vB; in vec2 vA; in vec2 vK; in float vWA; in float vWK;
 uniform int uMode; uniform vec2 uSize; uniform float uOpenMix; uniform float uOpen;
 uniform vec4 uCropA; uniform vec4 uCropK; uniform vec4 uCropE; uniform vec4 uCropM;
-uniform vec2 uGaze; uniform vec2 uIrisL; uniform vec2 uIrisR; uniform vec2 uJaw;
+uniform vec2 uGaze; uniform vec2 uIrisL; uniform vec2 uIrisR; uniform vec2 uJaw; uniform float uEyeSplit;
 uniform sampler2D tBase; uniform sampler2D tA; uniform sampler2D tK; uniform sampler2D tE; uniform sampler2D tM; uniform sampler2D tT;
 out vec4 o;
 vec2 cuv(vec2 p, vec4 c){ return (p-c.xy)/(c.zw-c.xy); }
@@ -61,7 +29,7 @@ void main(){
     col=mix(col,texture(tK,cuv(vK,uCropK)).rgb,vWK);
     o=vec4(col,1.);
   } else if(uMode==1){
-    vec2 c = vRest.x<476. ? uIrisL : uIrisR;
+    vec2 c = vRest.x<uEyeSplit ? uIrisL : uIrisR;
     vec2 d=vRest-c-uGaze;
     float k=1.-smoothstep(20.,46.,abs(d.x));
     o=vec4(texture(tE,cuv(vRest-uGaze*k,uCropE)).rgb,1.);
@@ -88,7 +56,6 @@ const smooth = (v: number, a: number, b: number) => {
 
 const ZERO_MOUTH: MouthShape = { open: 0, wide: 0, pucker: 0, press: 0, upperLip: 0 };
 const FAST: Channel[] = ["open", "wide", "pucker", "press", "upperLip"];
-const CHANNELS = Object.keys(rig.targets).filter((c) => !c.startsWith("blink")) as Channel[];
 
 /**
  * Лицо агента. Снаружи управляется тремя вещами:
@@ -97,14 +64,22 @@ const CHANNELS = Object.keys(rig.targets).filter((c) => !c.startsWith("blink")) 
  *   setChannel(...) — прямое управление любым каналом мимики
  */
 export class FaceRig {
+  private bundle: RigBundle;
+  private rig: Rig;
+  private W: number;
+  private H: number;
+  private N: number;
+  /** внутренний край нижней губы: точка 14, начало вектора челюсти */
+  private jaw: number[];
+  private channels: Channel[];
   private gl: WebGL2RenderingContext;
   private prog!: WebGLProgram;
   private raf = 0;
   private dead = false;
   private last = 0;
   private time = Math.random() * 20;
-  private rest = new Float32Array(N * 2);
-  private final = new Float32Array(N * 2);
+  private rest: Float32Array;
+  private final: Float32Array;
   private bufRest!: WebGLBuffer;
   private bufFinal!: WebGLBuffer;
   private uni: Record<string, WebGLUniformLocation | null> = {};
@@ -129,9 +104,17 @@ export class FaceRig {
   private lift = 0;
   private calmMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  constructor(canvas: HTMLCanvasElement) {
-    canvas.width = W;
-    canvas.height = H;
+  constructor(canvas: HTMLCanvasElement, bundle: RigBundle = VERA) {
+    this.bundle = bundle;
+    this.rig = bundle.rig;
+    [this.W, this.H] = bundle.rig.size;
+    this.N = bundle.rig.count;
+    this.jaw = [bundle.rig.targets.open[28], bundle.rig.targets.open[29]];
+    this.channels = Object.keys(bundle.rig.targets).filter((c) => !c.startsWith("blink")) as Channel[];
+    this.rest = new Float32Array(this.N * 2);
+    this.final = new Float32Array(this.N * 2);
+    canvas.width = this.W;
+    canvas.height = this.H;
     const gl = canvas.getContext("webgl2", { antialias: true, alpha: false });
     if (!gl) throw new Error("WebGL2 недоступен");
     this.gl = gl;
@@ -139,7 +122,7 @@ export class FaceRig {
   }
 
   async start() {
-    const imgs = await Promise.all([baseUrl, aaUrl, blinkUrl, eyesUrl, mouthUrl, teethUrl].map(load));
+    const imgs = await Promise.all(this.bundle.images.map(load));
     if (this.dead) return;
     this.setup(imgs);
     this.last = performance.now();
@@ -191,6 +174,8 @@ export class FaceRig {
 
   private setup(imgs: HTMLImageElement[]) {
     const gl = this.gl;
+    const rig = this.rig, W = this.W, H = this.H, JAW = this.jaw,
+      ZOOM = this.bundle.zoom, EYE_SPLIT = this.bundle.eyeSplit;
     const sh = (type: number, src: string) => {
       const s = gl.createShader(type)!;
       this.shaders.push(s);
@@ -229,11 +214,12 @@ export class FaceRig {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([...rig.skin, ...rig.eyes, ...rig.mouth]), gl.STATIC_DRAW);
 
-    ["uSize", "uZoom", "uBlink", "uMode", "uOpenMix", "uOpen", "uCropA", "uCropK", "uCropE", "uCropM", "uGaze", "uIrisL", "uIrisR", "uJaw"].forEach(
+    ["uSize", "uZoom", "uBlink", "uMode", "uOpenMix", "uOpen", "uCropA", "uCropK", "uCropE", "uCropM", "uGaze", "uIrisL", "uIrisR", "uJaw", "uEyeSplit"].forEach(
       (n) => (this.uni[n] = gl.getUniformLocation(p, n)),
     );
     gl.uniform2f(this.uni.uSize, W, H);
     gl.uniform1f(this.uni.uZoom, ZOOM);
+    gl.uniform1f(this.uni.uEyeSplit, EYE_SPLIT);
     gl.uniform4fv(this.uni.uCropA, rig.crop.aa);
     gl.uniform4fv(this.uni.uCropK, rig.crop.blink);
     gl.uniform4fv(this.uni.uCropE, rig.crop.eyes);
@@ -257,6 +243,7 @@ export class FaceRig {
   }
 
   private update(dt: number) {
+    const rig = this.rig, N = this.N, PIVOT = this.bundle.pivot, CHANNELS = this.channels;
     this.time += dt;
     const t = this.time;
     const { channels, pose } = MOODS[this.mood];
@@ -343,12 +330,13 @@ export class FaceRig {
   private draw() {
     const gl = this.gl;
     gl.useProgram(this.prog);
-    gl.viewport(0, 0, W, H);
+    gl.viewport(0, 0, this.W, this.H);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bufFinal);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.final);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bufRest);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.rest);
     let off = 0;
+    const rig = this.rig;
     [rig.skin, rig.eyes, rig.mouth].forEach((idx, mode) => {
       gl.uniform1i(this.uni.uMode, mode);
       gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, off * 2);
