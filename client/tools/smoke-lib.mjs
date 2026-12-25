@@ -33,13 +33,14 @@
 
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
 
 export const PORT = Number(process.env.SMOKE_PORT || 5319);
 export const EXTERNAL = process.env.SMOKE_URL || "";
-export const ROOT = new URL("..", import.meta.url).pathname;
+export const ROOT = fileURLToPath(new URL("..", import.meta.url));
 export const OUT = mkdtempSync(join(tmpdir(), "mila-smoke-"));
 export const BASE_KB = 25; // пустой канвас сжимается в килобайты, живой портрет — в сотни
 export const SETTLE = 1800; // позе нужно дойти до цели: ease 2.8 => 99% за 1.6 c
@@ -82,9 +83,11 @@ export async function startServer() {
     record("внешний dev-сервер отвечает", ok, EXTERNAL);
     return { url: EXTERNAL, kill: () => {} };
   }
+  // shell нужен на Windows: без него spawn ищет бинарник «npx» без .cmd/.bat
   const server = spawn("npx", ["vite", "--port", String(PORT), "--strictPort"], {
     cwd: ROOT,
     stdio: ["ignore", "pipe", "pipe"],
+    shell: process.platform === "win32",
   });
   const log = [];
   server.stdout.on("data", (d) => log.push(String(d)));
@@ -113,9 +116,16 @@ async function probe(url, timeoutMs = 5000) {
  * кода приложения (подставить фальшивый микрофон, задать настройки).
  */
 export async function openPage(url, init = "") {
-  const browser = await chromium.launch({
-    args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--mute-audio"],
-  });
+  const args = ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--mute-audio"];
+  let browser;
+  try {
+    browser = await chromium.launch({ args });
+  } catch (e) {
+    // браузер Playwright не скачан (cdn.playwright.dev недоступен) —
+    // берём установленный системный Chrome
+    if (!String(e).includes("Executable doesn't exist")) throw e;
+    browser = await chromium.launch({ channel: "chrome", args });
+  }
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
