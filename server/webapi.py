@@ -123,6 +123,19 @@ TTS_BACKENDS = {
     "elevenlabs": _tts_elevenlabs,
 }
 
+# Имена из старой панели настроек (local|yandex|cloud) и из клиента
+# (supertonic|yandex|elevenlabs) — один и тот же выбор. Держим оба: облако
+# платное, офлайн-голос бесплатный, и дефолт должен оставаться бесплатным.
+_PROVIDER_ALIASES = {"local": "supertonic", "cloud": "elevenlabs"}
+
+
+def _resolve_provider(requested: object) -> str:
+    """Провайдер озвучки: запрос клиента -> TTS_PROVIDER из .env -> Supertonic."""
+    value = str(requested or "").strip().lower()
+    if not value:
+        value = (os.getenv("TTS_PROVIDER") or "").strip().lower()
+    return _PROVIDER_ALIASES.get(value, value) or "supertonic"
+
 
 async def _llm(system: str, messages: list[dict]) -> str:
     key = os.getenv("SPRUTDOCK_API_KEY")
@@ -348,7 +361,7 @@ def install(app: FastAPI) -> None:
         text = (body.get("text") or "").strip()
         if not text:
             return Response(content="empty text", status_code=400)
-        provider = body.get("provider") or "supertonic"
+        provider = _resolve_provider(body.get("provider") if isinstance(body, dict) else None)
         backend = TTS_BACKENDS.get(provider)
         if backend is None:
             return Response(content=f"unknown provider {provider}", status_code=400)
