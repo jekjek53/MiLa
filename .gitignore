@@ -221,6 +221,7 @@ __marimo__/
 
 # Node.js (client/)
 node_modules/
+*.tsbuildinfo
 
 # runtime data / local secrets
 *.db
