@@ -62,7 +62,14 @@ LIP_RING = [78] + LIP_UP + [308] + LIP_LO[::-1]
 LIPS_OUTER = [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146]
 
 # снятый кадр -> цель рига; имена каналов совпадают с expressions.ts
-POSE_TARGETS = {"aa": "open", "smile": "smile", "surprise": "browUp", "concern": "browInner", "open": "openSoft"}
+# кадр → канал. Имя файла = ключ в tools/<персонаж>/ (png + строка в lm.json).
+# Кадр опционален: если его нет, канал собирается геометрией (см. ниже), но в
+# BUILD.md он честно помечается как «не кадр». 16 кадров — спека EXPRESS-SHOTS.md.
+POSE_TARGETS = {
+    "aa": "open", "smile": "smile", "surprise": "browUp", "concern": "browInner", "open": "openSoft",
+    "pucker": "pucker", "press": "press", "ee": "wide", "browdown": "browDown",
+    "squint": "squint", "lidup": "lidUp", "fv": "upperLip", "smirk": "smirk",
+}
 REQUIRED = ("open", "blinkL", "blinkR")
 STEP = 30  # шаг решётки фона, px
 
@@ -210,24 +217,29 @@ def build(root: Path, out: Path) -> int:
         w = np.clip(gauss(V, E["L"]["center"], E["L"]["rx"] * 2.4, E["L"]["ry"] * 3.4), 0, 1) + np.clip(
             gauss(V, E["R"]["center"], E["R"]["rx"] * 2.4, E["R"]["ry"] * 3.4), 0, 1
         )
-        T["lidUp"] = np.vstack([s[:n0] * np.clip(w[:n0], 0, 1)[:, None], grid * 0])
-        T["browDown"] = -0.85 * T["browUp"]
-        # прищур: нижнее веко вверх, верхнее чуть вниз. Кадра «squint» нет, поэтому
-        # берется кантурами век этого же лица: центр нижнего века = середина его
-        # кантура, амплитуда — от высоты глазной щели.
-        sq = np.zeros((N, 2))
-        for side in ("L", "R"):
-            lid = b[LID_LO_L if side == "L" else LID_LO_R]
-            h = max(3.0, E[side]["ry"] * 2.0)
-            sq[:n0] += gauss(V[:n0], lid.mean(0), E[side]["rx"] * 1.5, h)[:, None] * np.array([0.0, -5.0])
-            sq[:n0] += gauss(V[:n0], E[side]["center"], E[side]["rx"] * 1.5, h * 1.4)[:, None] * np.array([0.0, 2.4])
-        T["squint"] = sq
+        if "lidup" not in poses:
+            T["lidUp"] = np.vstack([s[:n0] * np.clip(w[:n0], 0, 1)[:, None], grid * 0])
+        if "browdown" not in poses:
+            T["browDown"] = -0.85 * T["browUp"]
+        # прищур без кадра: нижнее веко вверх, верхнее чуть вниз — кантурами
+        # век этого же лица: центр нижнего века = середина кантура, амплитуда —
+        # от высоты глазной щели. С кадром «squint» эта ветка не нужна.
+        if "squint" not in poses:
+            sq = np.zeros((N, 2))
+            for side in ("L", "R"):
+                lid = b[LID_LO_L if side == "L" else LID_LO_R]
+                h = max(3.0, E[side]["ry"] * 2.0)
+                sq[:n0] += gauss(V[:n0], lid.mean(0), E[side]["rx"] * 1.5, h)[:, None] * np.array([0.0, -5.0])
+                sq[:n0] += gauss(V[:n0], E[side]["center"], E[side]["rx"] * 1.5, h * 1.4)[:, None] * np.array([0.0, 2.4])
+            T["squint"] = sq
     if "smile" in T:
         T["frown"] = np.c_[T["smile"][:, 0] * -0.5, T["smile"][:, 1] * -0.9]
-        T["wide"] = np.c_[T["smile"][:, 0] * 0.7, np.zeros(N)]
+        if "ee" not in poses:
+            T["wide"] = np.c_[T["smile"][:, 0] * 0.7, np.zeros(N)]
     # геометрия, не кадр: кольцо губ стягивается к центру
     r = np.hypot((V[:, 0] - mouth_c[0]) / (mouth_rx * 1.25), (V[:, 1] - mouth_c[1]) / (mouth_rx * 0.62))
-    T["pucker"] = (1 - ss(r, 0.75, 1.6))[:, None] * np.c_[(V[:, 0] - mouth_c[0]) * -0.4, (V[:, 1] - mouth_c[1]) * 0.08]
+    if "pucker" not in poses:
+        T["pucker"] = (1 - ss(r, 0.75, 1.6))[:, None] * np.c_[(V[:, 0] - mouth_c[0]) * -0.4, (V[:, 1] - mouth_c[1]) * 0.08]
     # сжатые губы: кольцо подтягивается к линии смыкания. В покое губы уже
     # сомкнуты, поэтому брать расстояние до шва бессмысленно (цель выходит
     # нулевой) — толкаем верхнюю губу вниз, нижнюю вверх на фиксированную силу.
@@ -239,8 +251,10 @@ def build(root: Path, out: Path) -> int:
     # углы губ слегка внутрь — иначе «сжатие» читается только по центру
     for corner in (61, 291):
         press[:n0] += gauss(V[:n0], b[corner], 22.0, 16.0)[:, None] * np.array([(mouth_c[0] - b[corner][0]) * 0.05, 0.0])
-    T["press"] = press
-    T["upperLip"] = -6.0 * gauss(V, (mouth_c[0], b[13, 1]), mouth_rx * 0.6, 12.0)[:, None] * np.c_[np.zeros(N), np.ones(N)]
+    if "press" not in poses:
+        T["press"] = press
+    if "fv" not in poses:
+        T["upperLip"] = -6.0 * gauss(V, (mouth_c[0], b[13, 1]), mouth_rx * 0.6, 12.0)[:, None] * np.c_[np.zeros(N), np.ones(N)]
 
     # --- фон не едет от мимики (кроме рта: там движение и есть) ---
     inHead = np.concatenate([np.ones(n0), np.exp(-(np.linalg.norm(grid[:, None] - b[None], axis=2).min(1) / 40) ** 2)])[:, None]
