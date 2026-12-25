@@ -9,7 +9,7 @@ OUT = os.path.join(os.path.dirname(__file__), "voice_samples", "supertonic")
 os.makedirs(OUT, exist_ok=True)
 
 TEXT = (
-    "Привет! Я Аня, твоя цифровая подружка. "
+    "Привет! Я Мила, твоя цифровая подружка. "
     "Слушай, ну зато кофе вкусный, согласись?"
 )
 

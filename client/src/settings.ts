@@ -1,4 +1,4 @@
-/** Настройки голоса — те же поля, что voice_config.json в боте. */
+/** Настройки голоса: что озвучивать и насколько подробно отвечать. */
 
 export type TtsProvider = "yandex" | "elevenlabs" | "supertonic" | "browser";
 export type Verbosity = "short" | "detailed";
@@ -15,12 +15,17 @@ export const TTS_PROVIDERS: { id: TtsProvider; label: string }[] = [
   { id: "browser", label: "Браузерный" },
 ];
 
-const KEY = "vera-agent-voice-v1";
+const KEY = "mila-voice-v1";
+// Ключ времён, когда проект назывался по имени одного персонажа. Читаем его как
+// fallback, чтобы настройки не сбросились из-за переименования; запись всегда
+// идёт в новый.
+const LEGACY_KEY = "vera-agent-voice-v1";
 const DEFAULTS: VoiceSettings = { ttsProvider: "supertonic", verbosity: "short" };
 
 export function loadSettings(): VoiceSettings {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? "") as Partial<VoiceSettings>;
+    const stored = localStorage.getItem(KEY) ?? localStorage.getItem(LEGACY_KEY) ?? "";
+    const raw = JSON.parse(stored) as Partial<VoiceSettings>;
     return {
       ttsProvider: TTS_PROVIDERS.some((p) => p.id === raw.ttsProvider) ? (raw.ttsProvider as TtsProvider) : DEFAULTS.ttsProvider,
       verbosity: raw.verbosity === "short" || raw.verbosity === "detailed" ? raw.verbosity : DEFAULTS.verbosity,

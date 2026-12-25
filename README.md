@@ -42,7 +42,7 @@ uv run uvicorn app:app --host 0.0.0.0 --port 7860
 ### Клиент
 
 ```bash
-cd vera-ada-voice-agent
+cd client
 npm install
 npm run dev               # http://localhost:5173, сервер ищется на VITE_API_BASE
 ```
@@ -72,9 +72,9 @@ MiLa/
 │   ├── app.py              # точка входа (собирает приложение, грузит .env)
 │   ├── webapi.py           # /api/chat, /api/tts, /api/memory
 │   ├── memory.py           # SQLite: реплики, факты, компакция
-│   ├── voice_config.py     # провайдер TTS и объём ответов
+│   ├── voice_config.py     # системный промпт персонажа, объём ответов
 │   └── pyproject.toml      # зависимости (uv)
-└── vera-ada-voice-agent/   # React-клиент (vite)
+└── client/                 # React-клиент (vite)
     ├── src/face/           # риг Веры (WebGL), риг Милы (2D-патчи), выражения
     ├── src/agent/          # фаза разговора, микрофон, речь, обращение к серверу
     ├── src/assets/         # портреты, rig.json, патчи
@@ -84,15 +84,16 @@ MiLa/
 ## Конфигурация
 
 - `server/.env` — ключи и модель (см. `server/.env.example`).
-- `server/voice_config.json` — выбранный в панели голос и объём ответов;
-  файл в репозитории, это состояние рантайма.
-- Настройки клиента — в `localStorage` (`vera-agent-voice-v1`,
-  `vera-agent-character-v1`).
+- Настройки клиента — в `localStorage`: `mila-voice-v1` (голос, объём ответов) и
+  `mila-character-v1` (выбранный персонаж). Старые ключи `vera-agent-*`
+  читаются как fallback, чтобы настройки не сбросились при переименовании.
+- Голос выбирает клиент в каждом запросе (`/api/tts` → `supertonic | yandex |
+  elevenlabs`, см. `webapi.TTS_BACKENDS`); `browser` озвучивает сам, через
+  `speechSynthesis`, не обращаясь к серверу.
 
-## Известные расхождения
+## Известные ограничения
 
-- Клиент выбирает голос значениями `local | yandex | cloud`, сервер ждёт ключи
-  бэкенда (`supertonic | yandex | elevenlabs`) — соответствие наводится в
-  `webapi.TTS_BACKENDS`, но названия различаются.
+- Сервер задуман как локальный: CORS `allow_origins=["*"]` и `/api/memory/clear`
+  без аутентификации. Наружу в таком виде выставлять нельзя.
 - `/api/memory/clear` и CORS `allow_origins=["*"]`: сервер задуман как локальный,
   наружу без аутентификации выставлять нельзя.

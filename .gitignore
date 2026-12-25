@@ -242,4 +242,6 @@ dev.err
 # legacy prototype (kept out of the repo)
 nadya-ng/
 *.err
-
+# артефакты разбора фотосессии (tools/landmarks.py, tools/build_rig.py)
+*_diff.png
+sheet.jpg

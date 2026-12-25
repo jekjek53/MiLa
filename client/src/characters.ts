@@ -32,11 +32,13 @@ export const CHARACTERS: Record<CharacterId, Character> = {
 };
 
 export const CHARACTER_ORDER: CharacterId[] = ["vera", "mila"];
-export const STORAGE_KEY = "vera-agent-character-v1";
+export const STORAGE_KEY = "mila-character-v1";
+const LEGACY_STORAGE_KEY = "vera-agent-character-v1";
 
 export function savedCharacter(): CharacterId {
   try {
-    return localStorage.getItem(STORAGE_KEY) === "vera" ? "vera" : "mila";
+    const stored = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
+    return stored === "vera" ? "vera" : "mila";
   } catch {
     return "mila";
   }

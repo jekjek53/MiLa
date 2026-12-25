@@ -169,9 +169,9 @@ def _memory_block() -> str:
 
 
 async def _chat(messages: list[dict], name: str | None, verbosity: str) -> str:
-    system = voice_config.system_prompt(verbosity)
-    if name:
-        system = f"Собеседник называет тебя {name} — представься под этим именем.\n\n{system}"
+    # имя персонажа уходит в саму роль, а не отдельной строкой «тебя зовут X»:
+    # voice_config чистит его до одной короткой строки (webapi получает его из сети)
+    system = voice_config.system_prompt(verbosity, name)
     block = _memory_block()
     if block:
         system = f"{system}\n\n{block}"
