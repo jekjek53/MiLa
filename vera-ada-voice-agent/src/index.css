@@ -1,0 +1,741 @@
+@import "tailwindcss";
+@import "@fontsource-variable/golos-text";
+
+@theme {
+  --font-sans: "Golos Text Variable", system-ui, sans-serif;
+  --color-ground: #e8edea;
+  --color-field: #f7faf8;
+  --color-ink: #15201c;
+  --color-muted: #52635b;
+  --color-iris: #2d5548;
+  --color-mist: #d3ded8;
+  --color-alert: #96321f;
+}
+
+:root {
+  --face-w: 46%;
+  --move: 560ms cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  background: var(--color-ground);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  overflow: hidden;
+}
+button {
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 2px solid var(--color-iris);
+  outline-offset: 2px;
+}
+::selection {
+  background: var(--color-iris);
+  color: #fff;
+}
+
+.app {
+  position: relative;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--color-ground);
+  transition: background 400ms;
+}
+.app[data-character="mila"] {
+  --color-ground: #eeeae3;
+  --color-field: #fcfaf6;
+  --color-ink: #29251f;
+  --color-muted: #6b6157;
+  --color-iris: #6b4f3c;
+  --color-mist: #e1d6c8;
+}
+
+/* ---------- портрет ---------- */
+.face {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  left: 0;
+  width: var(--face-w);
+  height: 100%;
+  overflow: hidden;
+  background: #2a1a10;
+  transition:
+    width var(--move),
+    height var(--move),
+    left var(--move),
+    top var(--move),
+    border-radius var(--move);
+}
+.face-media {
+  position: absolute;
+  inset: 0;
+  transform-origin: 51% 44%;
+  transition: transform var(--move);
+}
+.face-media > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 28%;
+}
+.face-media canvas {
+  transition: opacity 300ms;
+}
+.app[data-character="mila"] .face {
+  background: #d6d1c8;
+}
+.app[data-character="mila"] .face-media > * {
+  object-position: 50% 28%;
+}
+.face-topbar {
+  position: absolute;
+  z-index: 3;
+  top: 20px;
+  left: 20px;
+}
+.character-picker {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  border-radius: 18px;
+  background: rgb(25 23 21 / 0.78);
+  box-shadow: 0 8px 30px rgb(0 0 0 / 0.12);
+  backdrop-filter: blur(16px);
+}
+.character-picker-caption {
+  padding: 0 8px;
+  color: #dedbd6;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.13em;
+}
+.character-picker-options {
+  display: flex;
+  gap: 4px;
+}
+.character-option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 4px 11px 4px 4px;
+  border-radius: 12px;
+  color: #f7f4ee;
+  font-size: 14px;
+  font-weight: 500;
+  transition: background 180ms, color 180ms, transform 180ms;
+}
+.character-option img {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  object-fit: cover;
+  object-position: 50% 28%;
+}
+.character-option:hover {
+  background: rgb(255 255 255 / 0.16);
+}
+.character-option[aria-pressed="true"] {
+  background: #faf7f1;
+  color: #29251f;
+}
+.character-option:focus-visible {
+  outline-color: #fff;
+  outline-offset: 2px;
+}
+.settings-panel {
+  position: absolute;
+  z-index: 6;
+  top: calc(100% + 8px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 268px;
+  padding: 10px;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  border-radius: 18px;
+  background: rgb(25 23 21 / 0.92);
+  box-shadow: 0 8px 30px rgb(0 0 0 / 0.18);
+  backdrop-filter: blur(16px);
+}
+.settings-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.settings-title {
+  color: #dedbd6;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.13em;
+}
+.settings-close {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: #dedbd6;
+  font-size: 17px;
+  line-height: 1;
+  transition: background 150ms, color 150ms;
+}
+.settings-close:hover {
+  background: rgb(255 255 255 / 0.16);
+  color: #fff;
+}
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.settings-caption {
+  padding: 0 4px;
+  color: #dedbd6;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.13em;
+}
+.settings-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.settings-option {
+  min-height: 34px;
+  padding: 4px 11px;
+  border-radius: 11px;
+  color: #f7f4ee;
+  font-size: 13px;
+  font-weight: 500;
+  transition: background 180ms, color 180ms;
+}
+.settings-option:hover {
+  background: rgb(255 255 255 / 0.16);
+}
+.settings-option[aria-pressed="true"] {
+  background: #faf7f1;
+  color: #29251f;
+}
+.settings-option:focus-visible {
+  outline-color: #fff;
+  outline-offset: 2px;
+}
+.settings-note {
+  flex-basis: 100%;
+  margin-top: 2px;
+  color: #b9b3a8;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.face-tools {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  justify-content: center;
+  padding: 20px;
+  transition: opacity 200ms;
+}
+.mood-strip {
+  display: flex;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgb(24 17 12 / 0.82);
+}
+.mood-strip button {
+  flex: none;
+  height: 40px;
+  padding: 0 15px;
+  border-radius: 999px;
+  color: #f3ebe1;
+  font-size: 15px;
+  transition: background 150ms;
+}
+.mood-strip button:hover {
+  background: rgb(255 255 255 / 0.12);
+}
+.mood-strip button[aria-pressed="true"] {
+  background: #f3ebe1;
+  color: #20160f;
+}
+.mood-strip button:focus-visible {
+  outline-color: #f3ebe1;
+  outline-offset: -3px;
+}
+
+.is-compact .face {
+  top: 16px;
+  left: max(20px, calc(50% - 360px));
+  width: 104px;
+  height: 104px;
+  border-radius: 52px;
+}
+.is-compact .face-media {
+  transform: scale(1.5);
+}
+.is-compact .face-tools {
+  opacity: 0;
+  visibility: hidden;
+}
+.is-compact .face-topbar {
+  display: none;
+}
+
+/* ---------- чат ---------- */
+.chat {
+  position: absolute;
+  inset: 0 0 0 var(--face-w);
+  display: flex;
+  flex-direction: column;
+  padding: 0 clamp(20px, 4vw, 64px);
+  transition: left var(--move);
+}
+.is-compact .chat {
+  left: 0;
+}
+.chat-head {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 24px 0 16px;
+  transition:
+    padding var(--move),
+    min-height var(--move);
+}
+.is-compact .chat-head {
+  min-height: 136px;
+  padding: 16px 0 16px 124px;
+}
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  transition: background 150ms;
+}
+.icon-btn:hover {
+  background: var(--color-mist);
+}
+.compact-switch {
+  display: none;
+}
+.is-compact .compact-switch {
+  display: grid;
+}
+
+.messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #b3c3bb transparent;
+}
+.messages-inner {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 22px;
+  min-height: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 16px 0 28px;
+}
+.agent-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.agent-turn-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--color-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+.agent-turn-label::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #547765;
+}
+.agent-turn[data-speaker="mila"] .agent-turn-label::before {
+  background: #aa7750;
+}
+.agent-text {
+  max-width: 30em;
+  font-size: 21px;
+  line-height: 1.45;
+  letter-spacing: -0.008em;
+  text-wrap: pretty;
+}
+.word {
+  transition: color 180ms;
+}
+.word.is-ahead {
+  color: #8b9c94;
+}
+.user-text {
+  align-self: flex-end;
+  max-width: min(85%, 28em);
+  padding: 11px 17px;
+  border-radius: 20px;
+  background: var(--color-iris);
+  color: #f4f9f6;
+  font-size: 17px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.user-text.is-interim {
+  background: var(--color-mist);
+  color: var(--color-ink);
+}
+
+.composer {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding-bottom: max(24px, env(safe-area-inset-bottom));
+}
+.starter {
+  height: 44px;
+  padding: 0 17px;
+  border-radius: 22px;
+  background: var(--color-mist);
+  font-size: 16px;
+  transition: background 150ms;
+}
+.starter:hover {
+  background: #c3d2ca;
+}
+.field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px;
+  border-radius: 34px;
+  background: var(--color-field);
+}
+.field:focus-within {
+  box-shadow: 0 0 0 2px var(--color-iris);
+}
+.field input {
+  flex: 1;
+  min-width: 0;
+  height: 52px;
+  padding: 0 8px 0 19px;
+  background: none;
+  font-size: 18px;
+  outline: none;
+}
+.field input::placeholder {
+  color: #61726a;
+  opacity: 1;
+}
+.main-btn {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--color-iris);
+  color: #fff;
+  transition: background 150ms;
+}
+.main-btn:hover {
+  background: #1f4035;
+}
+.main-btn.is-live::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid var(--color-iris);
+  animation: ring 1.4s ease-out infinite;
+}
+@keyframes ring {
+  to {
+    transform: scale(1.5);
+    opacity: 0;
+  }
+}
+
+@media (max-width: 860px) {
+  .app:not(.is-compact) .face {
+    width: 100%;
+    height: 46dvh;
+  }
+  .face-media > * {
+    object-position: 50% 22%;
+  }
+  .app[data-character="mila"] .face-media > * {
+    object-position: 50% 15%;
+  }
+  .face-topbar {
+    top: 12px;
+    left: 12px;
+  }
+  .character-picker {
+    padding: 5px;
+    border-radius: 15px;
+  }
+  .character-picker-caption {
+    font-size: 9px;
+  }
+  .character-option {
+    padding-right: 9px;
+    font-size: 13px;
+  }
+  .chat {
+    inset: 46dvh 0 0 0;
+    transition: top var(--move);
+  }
+  .is-compact .chat {
+    top: 0;
+  }
+  .chat-head {
+    padding: 12px 0 8px;
+  }
+  .is-compact .face {
+    width: 84px;
+    height: 84px;
+  }
+  .is-compact .chat-head {
+    min-height: 112px;
+    padding: 16px 0 12px 100px;
+  }
+  .face-tools {
+    justify-content: flex-start;
+    padding: 12px;
+  }
+  .mood-strip {
+    margin: 0 auto;
+  }
+  .mood-strip button {
+    height: 44px;
+  }
+  .messages-inner {
+    gap: 16px;
+    padding: 8px 0 16px;
+  }
+  .agent-text {
+    font-size: 19px;
+  }
+  .composer {
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+}
+
+/* --- Индикатор состояния: одно кольцо-якорь, форма меняется состоянием.
+       Якорь не двигается, меняются только внутренние слои — переход читается
+       как морф, а не как замена элемента. --- */
+.status-line {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.orb {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  color: var(--color-iris);
+}
+
+.orb > span {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 360ms ease, transform var(--move);
+}
+
+/* якорь: стабильное кольцо во всех состояниях (селектор конкретнее,
+   чем общий сброс `.orb > span`, иначе кольцо остаётся прозрачным) */
+.orb > .orb-ring {
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  opacity: 0.45;
+  animation: orb-breathe 3.6s ease-in-out infinite;
+}
+
+/* idle / listening: ядро */
+.orb-dot {
+  inset: 0;
+  margin: auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+[data-state="idle"] .orb-dot {
+  opacity: 0.9;
+  animation: orb-breathe 3.6s ease-in-out infinite;
+}
+[data-state="listening"] .orb-dot {
+  opacity: 0.75;
+}
+
+/* listening: расходящиеся волны */
+.orb-pulse {
+  border-radius: 50%;
+}
+.orb-pulse::before,
+.orb-pulse::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  animation: orb-wave 1.9s ease-out infinite;
+}
+.orb-pulse::after {
+  animation-delay: 0.95s;
+}
+[data-state="listening"] .orb-pulse {
+  opacity: 0.85;
+}
+
+/* thinking: крутящаяся дуга */
+.orb-arc {
+  border-radius: 50%;
+}
+.orb-arc::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid transparent;
+  border-top-color: currentColor;
+  border-right-color: currentColor;
+  border-radius: 50%;
+  animation: orb-spin 0.9s linear infinite;
+}
+[data-state="thinking"] .orb-arc {
+  opacity: 1;
+}
+
+/* speaking: полоски уровня */
+.orb-bars {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+.orb-bars i {
+  display: block;
+  width: 2.5px;
+  height: 13px;
+  border-radius: 2px;
+  background: currentColor;
+  transform: scaleY(0.25);
+  transform-origin: center;
+  animation: orb-bar 0.52s ease-in-out infinite alternate;
+}
+.orb-bars i:nth-child(2) {
+  animation-duration: 0.38s;
+  animation-delay: 0.09s;
+}
+.orb-bars i:nth-child(3) {
+  animation-duration: 0.66s;
+  animation-delay: 0.04s;
+}
+.orb-bars i:nth-child(4) {
+  animation-duration: 0.45s;
+  animation-delay: 0.17s;
+}
+[data-state="speaking"] .orb-bars {
+  opacity: 1;
+}
+
+/* подпись состояния: мягкий въезд при смене фазы */
+.status-text {
+  animation: status-in 380ms cubic-bezier(0.22, 0.8, 0.24, 1) both;
+}
+
+@keyframes orb-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.16);
+  }
+}
+@keyframes orb-wave {
+  0% {
+    transform: scale(0.55);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+@keyframes orb-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes orb-bar {
+  from {
+    transform: scaleY(0.25);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+@keyframes status-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --move: 1ms;
+  }
+  .main-btn.is-live::after {
+    animation: none;
+  }
+  .orb,
+  .orb *,
+  .orb::before,
+  .orb::after,
+  .status-text {
+    animation: none;
+    transition-duration: 1ms;
+  }
+  .orb-bars i {
+    transform: scaleY(0.6);
+  }
+}

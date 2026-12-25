@@ -1,0 +1,39 @@
+/** Настройки голоса — те же поля, что voice_config.json в боте. */
+
+export type TtsProvider = "yandex" | "elevenlabs" | "supertonic" | "browser";
+export type Verbosity = "short" | "detailed";
+export type VoiceSettings = { ttsProvider: TtsProvider; verbosity: Verbosity };
+
+/** HTTP-API нашего бота (server/webapi.py): /api/chat и /api/tts. */
+export const API_BASE: string =
+  (import.meta.env.VITE_API_BASE as string | undefined) ?? "http://localhost:7860";
+
+export const TTS_PROVIDERS: { id: TtsProvider; label: string }[] = [
+  { id: "yandex", label: "Яндекс · Алёна" },
+  { id: "elevenlabs", label: "ElevenLabs · lily" },
+  { id: "supertonic", label: "Supertonic · F2 (офлайн)" },
+  { id: "browser", label: "Браузерный" },
+];
+
+const KEY = "vera-agent-voice-v1";
+const DEFAULTS: VoiceSettings = { ttsProvider: "supertonic", verbosity: "short" };
+
+export function loadSettings(): VoiceSettings {
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY) ?? "") as Partial<VoiceSettings>;
+    return {
+      ttsProvider: TTS_PROVIDERS.some((p) => p.id === raw.ttsProvider) ? (raw.ttsProvider as TtsProvider) : DEFAULTS.ttsProvider,
+      verbosity: raw.verbosity === "short" || raw.verbosity === "detailed" ? raw.verbosity : DEFAULTS.verbosity,
+    };
+  } catch {
+    return { ...DEFAULTS };
+  }
+}
+
+export function saveSettings(settings: VoiceSettings): void {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(settings));
+  } catch {
+    /* private mode may block storage */
+  }
+}
