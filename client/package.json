@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "smoke": "node tools/smoke.mjs",
-    "smoke:switch": "node tools/smoke-switch.mjs"
+    "smoke:switch": "node tools/smoke-switch.mjs",
+    "smoke:barge": "node tools/smoke-barge.mjs"
   },
   "dependencies": {
     "@fontsource-variable/golos-text": "^5.3.1",

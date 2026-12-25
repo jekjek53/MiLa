@@ -101,14 +101,19 @@ async function probe(url, timeoutMs = 5000) {
   return false;
 }
 
-export async function openPage(url) {
+/**
+ * Страница с приложением. `init` — скрипт, который успевает подействовать до
+ * кода приложения (подставить фальшивый микрофон, задать настройки).
+ */
+export async function openPage(url, init = "") {
   const browser = await chromium.launch({
-    args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+    args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--mute-audio"],
   });
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  if (init) await page.addInitScript(init);
   await page.goto(url, { waitUntil: "domcontentloaded" });
   await page.waitForSelector("canvas", { timeout: 20000 });
   await page.waitForSelector(".character-option", { timeout: 20000 });

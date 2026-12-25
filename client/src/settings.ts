@@ -2,7 +2,12 @@
 
 export type TtsProvider = "yandex" | "elevenlabs" | "supertonic" | "browser";
 export type Verbosity = "short" | "detailed";
-export type VoiceSettings = { ttsProvider: TtsProvider; verbosity: Verbosity };
+export type VoiceSettings = {
+  ttsProvider: TtsProvider;
+  verbosity: Verbosity;
+  /** Перебивание голосом: на время ответа агента микрофон не глушится. */
+  bargeIn: boolean;
+};
 
 /** HTTP-API нашего бота (server/webapi.py): /api/chat и /api/tts. */
 export const API_BASE: string =
@@ -20,7 +25,7 @@ const KEY = "mila-voice-v1";
 // fallback, чтобы настройки не сбросились из-за переименования; запись всегда
 // идёт в новый.
 const LEGACY_KEY = "vera-agent-voice-v1";
-const DEFAULTS: VoiceSettings = { ttsProvider: "supertonic", verbosity: "short" };
+const DEFAULTS: VoiceSettings = { ttsProvider: "supertonic", verbosity: "short", bargeIn: true };
 
 export function loadSettings(): VoiceSettings {
   try {
@@ -29,6 +34,8 @@ export function loadSettings(): VoiceSettings {
     return {
       ttsProvider: TTS_PROVIDERS.some((p) => p.id === raw.ttsProvider) ? (raw.ttsProvider as TtsProvider) : DEFAULTS.ttsProvider,
       verbosity: raw.verbosity === "short" || raw.verbosity === "detailed" ? raw.verbosity : DEFAULTS.verbosity,
+      // Настройки, сохранённые до появления перебивания, ключа не содержат: включаем.
+      bargeIn: raw.bargeIn !== false,
     };
   } catch {
     return { ...DEFAULTS };

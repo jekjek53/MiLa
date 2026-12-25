@@ -27,6 +27,12 @@ export type AlwaysMic = {
   pause(): void;
   /** Слушать снова; вызывается после клика пользователя, если браузер требует жест. */
   resume(): void;
+  /**
+   * Забыто: фраза уже обработана (например, ею перебили озвучку), повторять её
+   * как обычный ход не нужно. Сбрасывает незакрытую реплику и помечает
+   * распознанное ранее прочитанным.
+   */
+  forget(): void;
   stop(): void;
 };
 
@@ -55,6 +61,11 @@ export function listenAlways(handlers: {
 
   let finalText = "";
   let interimText = "";
+  // Сколько результатов распознавания уже учтено. Сессия в режиме continuous
+  // живёт долго и на каждое событие отдаёт весь список: без этого счётчика
+  // произнесённое ранее добавлялось бы к новой фразе вторично.
+  let seenResults = 0;
+  let resultCount = 0;
   let paused = true;
   let stopped = false;
   let quietTimer = 0;
@@ -64,6 +75,7 @@ export function listenAlways(handlers: {
   const reset = () => {
     finalText = "";
     interimText = "";
+    seenResults = 0;
     if (quietTimer) {
       clearTimeout(quietTimer);
       quietTimer = 0;
@@ -93,12 +105,16 @@ export function listenAlways(handlers: {
 
   r.onresult = (e) => {
     if (paused || stopped) return;
-    finalText = "";
+    resultCount = e.results.length;
     interimText = "";
-    for (let i = 0; i < e.results.length; i++) {
+    for (let i = seenResults; i < e.results.length; i++) {
       const res = e.results[i];
-      if (res.isFinal) finalText += `${res[0].transcript} `;
-      else interimText += res[0].transcript;
+      if (!res.isFinal) {
+        interimText += res[0].transcript;
+        continue;
+      }
+      finalText += `${res[0].transcript} `;
+      seenResults = i + 1;
     }
     handlers.onInterim((finalText + interimText).replace(/\s+/g, " ").trim());
     armQuiet();
@@ -129,8 +145,13 @@ export function listenAlways(handlers: {
       reset();
       start();
     },
+    forget() {
+      seenResults = resultCount;
+      reset();
+    },
     pause() {
       paused = true;
+      seenResults = resultCount;
       if (restartTimer) {
         clearTimeout(restartTimer);
         restartTimer = 0;

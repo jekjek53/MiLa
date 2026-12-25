@@ -55,6 +55,18 @@ export function russianVoice(): SpeechSynthesisVoice | null {
   return ru.find((v) => /natural|premium|enhanced/i.test(v.name) && female.test(v.name)) ?? ru.find((v) => female.test(v.name)) ?? ru[0] ?? null;
 }
 
+/** Сегменты в одну строку + смещение каждого сегмента в ней. */
+function offsets(segments: Segment[]): { full: string; start: number[] } {
+  const start: number[] = [];
+  let full = "";
+  for (const seg of segments) {
+    if (full) full += " ";
+    start.push(full.length);
+    full += seg.text;
+  }
+  return { full, start };
+}
+
 export type SpeakHandlers = {
   onSegment: (index: number, segment: Segment) => void;
   onMouth: (shape: MouthShape | null) => void;
@@ -68,6 +80,7 @@ export class Speaker {
   private keep: SpeechSynthesisUtterance | null = null;
   private ext: HTMLAudioElement | null = null; // внешний TTS (Supertonic/Яндекс/…)
   private urls = new Map<string, string>(); // кэш синтезированных фраз
+  private spoken = { full: "", start: [] as number[], abs: 0 };
 
   stop() {
     this.run++;
@@ -80,6 +93,22 @@ export class Speaker {
     if ("speechSynthesis" in window) speechSynthesis.cancel();
   }
 
+  /**
+   * Сколько текста агент произнёс к текущей секунде. presenter сверяет с этим
+   * строку, пришедшую с микрофона: совпадение означает эхо из колонок, а не
+   * реплику пользователя.
+   */
+  get spokenSoFar(): string {
+    return this.spoken.full.slice(0, this.spoken.abs);
+  }
+
+  /** Отметка «до символа `char` сегмента `seg` досказали». */
+  private mark(seg: number, char: number): void {
+    const start = this.spoken.start[seg];
+    if (start === undefined) return;
+    this.spoken.abs = Math.max(this.spoken.abs, Math.min(start + char, this.spoken.full.length));
+  }
+
   async speak(
     segments: Segment[],
     voiced: boolean,
@@ -89,6 +118,7 @@ export class Speaker {
   ) {
     this.stop();
     const id = this.run;
+    this.spoken = { ...offsets(segments), abs: 0 };
     for (let i = 0; i < segments.length; i++) {
       if (id !== this.run) return false;
       h.onSegment(i, segments[i]);
@@ -175,7 +205,10 @@ export class Speaker {
               h.onMouth(pos >= durationMs ? REST : frames[f].shape);
               const c = frames[f]?.char ?? 0;
               if (c !== spoken) {
-                if (c === 0 || (/\s/.test(text[c - 1] ?? "") && c > spoken)) h.onWord(seg, c);
+                if (c === 0 || (/\s/.test(text[c - 1] ?? "") && c > spoken)) {
+                  this.mark(seg, c);
+                  h.onWord(seg, c);
+                }
                 spoken = c;
               }
             }
@@ -207,6 +240,7 @@ export class Speaker {
         last = now;
         if (started || own) pos += dt / this.pace;
         if (ended || (own && pos > total + 120)) {
+          this.mark(seg, text.length);
           h.onWord(seg, text.length);
           h.onMouth(REST);
           return resolve();
@@ -215,7 +249,10 @@ export class Speaker {
         h.onMouth(started || own ? (pos > total ? REST : frames[f].shape) : REST);
         const c = frames[f]?.char ?? 0;
         if ((started || own) && c !== spoken) {
-          if (c === 0 || (/\s/.test(text[c - 1] ?? "") && c > spoken)) h.onWord(seg, c);
+          if (c === 0 || (/\s/.test(text[c - 1] ?? "") && c > spoken)) {
+            this.mark(seg, c);
+            h.onWord(seg, c);
+          }
           spoken = c;
         }
         setTimeout(tick, 16);

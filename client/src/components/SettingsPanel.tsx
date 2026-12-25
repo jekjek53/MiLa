@@ -115,6 +115,22 @@ export function SettingsPanel({ settings, onChange, onClose }: Props) {
         ))}
       </OptionGroup>
 
+      <OptionGroup caption="ПЕРЕБИВАНИЕ">
+        <button
+          type="button"
+          className="settings-option"
+          aria-pressed={settings.bargeIn}
+          onClick={() => onChange({ bargeIn: !settings.bargeIn })}
+        >
+          {settings.bargeIn ? "Слушать, пока говорю" : "Молчать, пока говорю"}
+        </button>
+        <p className="settings-note">
+          {settings.bargeIn
+            ? "Скажите «стоп» или начните свою фразу — агент замолчит и ответит. Одно случайное слово речь не прервёт: оно похоже на эхо из колонок."
+            : "Микрофон глушится на время ответа, перебить можно только кнопкой."}
+        </p>
+      </OptionGroup>
+
       <OptionGroup caption="ПАМЯТЬ">
         <p className="settings-note">
           {memory

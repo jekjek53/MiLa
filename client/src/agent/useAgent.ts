@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CHARACTERS, savedCharacter, STORAGE_KEY, type Character, type CharacterId } from "../characters";
 import type { Mood } from "../face/expressions";
 import type { FaceController } from "../face/FaceController";
+import { isBargeIn } from "./bargeIn";
 import { getReply, type Turn } from "./brain";
 import { listenAlways, type AlwaysMic } from "./listen";
 import { loadSettings, saveSettings, type VoiceSettings } from "../settings";
@@ -14,6 +15,14 @@ type AgentDebug = {
   setPhase: (phase: Phase) => void;
   setHeld: (mood: Mood | null) => void;
   shown: () => Mood;
+  /** Текущая фаза разговора — смоук ждёт её, а не таймауты. */
+  phase: () => Phase;
+  /** Имитация строки с микрофона: true, если речь прервана. */
+  heard: (text: string) => boolean;
+  /** Сколько раз за сессию речь реально перебили. */
+  interrupts: () => number;
+  /** Что агент успел произнести — вход для фильтра эха. */
+  spoken: () => string;
 };
 export type Message =
   | { id: number; role: "user"; text: string }
@@ -35,6 +44,7 @@ export function useAgent() {
   const mic = useRef<AlwaysMic | null>(null);
   const turn = useRef(0);
   const nextId = useRef(1);
+  const bargeCount = useRef(0);
 
   const [characterId, setCharacterId] = useState<CharacterId>(first.current);
   const character = CHARACTERS[characterId];
@@ -50,6 +60,10 @@ export function useAgent() {
   const [hasVoice, setHasVoice] = useState(true);
   const [micOn, setMicOn] = useState(true);
   const [settings, setSettings] = useState<VoiceSettings>(loadSettings);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const phaseRef = useRef<Phase>("idle");
+  phaseRef.current = phase;
 
   const updateSettings = useCallback((patch: Partial<VoiceSettings>) => {
     setSettings((prev) => {
@@ -83,7 +97,15 @@ export function useAgent() {
   useEffect(() => {
     if (!import.meta.env.DEV) return;
     const w = window as unknown as { faceAgent?: AgentDebug };
-    w.faceAgent = { setPhase, setHeld, shown: () => shownRef.current };
+    w.faceAgent = {
+      setPhase,
+      setHeld,
+      shown: () => shownRef.current,
+      phase: () => phaseRef.current,
+      heard: (text: string) => bargeInRef.current?.(text) === true,
+      interrupts: () => bargeCount.current,
+      spoken: () => speaker.current.spokenSoFar,
+    };
     return () => {
       w.faceAgent = undefined;
     };
@@ -163,9 +185,35 @@ export function useAgent() {
   const sendRef = useRef(send);
   sendRef.current = send;
 
-  // Слушаем постоянно (как VAD в нашем боте): пауза — только пока агент говорит.
+  /**
+   * Перебивание голосом: строка, пришедшая, пока агент говорит. Короткие
+   * команды («стоп») и любые две нерповторённые слова обрывают озвучку и
+   * уходят как новый ход; дословное эхо фразы агента игнорируется — иначе
+   * разговор глушил бы сам себя.
+   */
+  const tryBargeIn = useCallback((text: string): boolean => {
+    const heard = text.trim();
+    if (!heard || phaseRef.current !== "speaking" || !settingsRef.current.bargeIn) return false;
+    if (!isBargeIn(heard, speaker.current.spokenSoFar)) return false;
+    bargeCount.current += 1;
+    // Следующие слова этого же вдоха не перезапускают ход: без этой строки
+    // interim-обновления (каждые ~200 мс) обрывали бы запрос друг друга.
+    phaseRef.current = "thinking";
+    mic.current?.forget(); // эта же фраза не должна уйти вторым ходом
+    void sendRef.current(heard);
+    return true;
+  }, []);
+  const bargeInRef = useRef(tryBargeIn);
+  bargeInRef.current = tryBargeIn;
+
+  /**
+   * Слушаем постоянно (как VAD в нашем боте): пауза — только пока агент
+   * говорит. С включённым перебиванием микрофон работает и во время озвучки,
+   * поэтому решение принимает tryBargeIn.
+   */
   useEffect(() => {
-    if (!micOn || phase === "speaking") {
+    const listenWhileSpeaking = settings.bargeIn;
+    if (!micOn || (phase === "speaking" && !listenWhileSpeaking)) {
       mic.current?.pause();
       return;
     }
@@ -174,11 +222,17 @@ export function useAgent() {
         onInterim: (text) => {
           setInterim(text);
           setPhase((p) => (p === "thinking" || p === "speaking" ? p : text ? "listening" : "idle"));
+          if (phaseRef.current === "speaking") void bargeInRef.current?.(text);
         },
         onUtterance: (text) => {
           setInterim("");
+          const speaking = phaseRef.current === "speaking";
           setPhase((p) => (p === "listening" ? "idle" : p));
-          if (text) void sendRef.current(text);
+          if (!text) return;
+          // Пока агент говорит, реплика проходит только через фильтр
+          // перебивания: собственное эхо из колонок разговором не считается.
+          if (speaking) void bargeInRef.current?.(text);
+          else void sendRef.current(text);
         },
         onError: (message) => {
           setNotice(message);
@@ -191,7 +245,7 @@ export function useAgent() {
       }
     }
     mic.current.resume();
-  }, [micOn, phase]);
+  }, [micOn, phase, settings.bargeIn]);
 
   const toggleListen = useCallback(() => {
     setNotice("");
