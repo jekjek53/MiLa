@@ -152,16 +152,19 @@ export async function shot(page, tag) {
  * бокс: на всём кропе средняя яркость не падает даже когда между губами чёрная
  * дыра (проверено: кроп 112, полость 45).
  */
+/**
+ * { cavity: яркость полости, teeth: яркость верхней полосы полости } — оба замера
+ * внутри одного кадра; `teeth.p95` — признак того, что в рту есть светлый зубной
+ * ряд, а не только чёрный зев.
+ */
 export async function mouthCavity(page, handle = "faceRig") {
-  const geo = await page.evaluate(
-    (h) => {
-      const rig = window[h].bundle.rig, b = rig.lut ? rig.lut.box : rig.crop.mouth;
-      const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
-      const hw = (b[2] - b[0]) * 0.25, hh = (b[3] - b[1]) * 0.12;
-      return { size: rig.size, box: [cx - hw, cy - hh, cx + hw, cy + hh] };
-    },
-    handle,
-  );
+  const geo = await page.evaluate((h) => {
+    const rig = window[h].bundle.rig, b = rig.lut ? rig.lut.box : rig.crop.mouth;
+    const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+    const hw = (b[2] - b[0]) * 0.25, hh = (b[3] - b[1]) * 0.12;
+    const x0 = cx - hw, x1 = cx + hw, y0 = cy - hh, y1 = cy + hh;
+    return { size: rig.size, box: [x0, y0, x1, y1], top: [x0, y0, x1, y0 + (y1 - y0) * 0.45] };
+  }, handle);
   const url = await page.evaluate(
     () =>
       new Promise((done) => {
@@ -177,8 +180,9 @@ export async function mouthCavity(page, handle = "faceRig") {
   if (String(url).startsWith("ERR:")) return null;
   const file = join(OUT, `cavity-${handle}.png`);
   writeFileSync(file, Buffer.from(String(url).slice(String(url).indexOf(",") + 1), "base64"));
-  const b = geo.box, S = geo.size;
-  return groupStats(file, [b[0] / S[0], b[1] / S[1], (b[2] - b[0]) / S[0], (b[3] - b[1]) / S[1]]);
+  const S = geo.size;
+  const nrm = (b) => [b[0] / S[0], b[1] / S[1], (b[2] - b[0]) / S[0], (b[3] - b[1]) / S[1]];
+  return { cavity: groupStats(file, nrm(geo.box)), teeth: groupStats(file, nrm(geo.top)) };
 }
 
 export function changed(a, b) {

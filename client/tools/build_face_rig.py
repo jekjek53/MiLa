@@ -371,7 +371,14 @@ def build(root: Path, out: Path) -> int:
         soft *= 1 - 0.16 * near[..., None] * (1 - depth_line[..., None])
     eyes_img = np.clip(eyes_img * soft, 0, 255).astype(np.uint8)
 
-    # --- пластина рта и зубы (из кадра aa, уже совмещённого с base) ---
+    # --- пластина рта: фотография полости из кадра aa ---
+    # раньше здесь собиралась синтетика: «зубы» как светлые колонки внутри
+    # кантура (teeth[top:bottom, x] = 255), а полость заливалась медианой тёмных
+    # пикселей. На наших кадрах это давало пластину с ~4% альфы и 0% светлых
+    # пикселей и mouth.jpg со средней яркостью 4.4 — то есть чёрный рот.
+    # LIP_RING в кадре aa — настоящая граница полости (растяжение 52 px у Милы,
+    # 59 px у Веры), а кадр приведён в систему base аффинной подгонкой, так что
+    # фотография ложится на mesh ровно туда, где шейдер её и рисует.
     A, apts = poses["aa"]
     mring = apts[LIP_RING]
     span = np.vstack([apts[LIPS_OUTER], b[LIPS_OUTER]])
@@ -379,41 +386,23 @@ def build(root: Path, out: Path) -> int:
     m2, m3 = np.minimum(span.max(0) + [30, 28], [W, H]).astype(int)
     mm = np.zeros((H, W), np.uint8)
     cv2.fillPoly(mm, [np.round(mring).astype(np.int32)], 255)
-    mm = cv2.erode(mm, np.ones((3, 3), np.uint8))
-    hsv = cv2.cvtColor(A, cv2.COLOR_BGR2HSV).astype(int)
-    teeth = np.zeros((H, W), np.uint8)
-    for x in range(m0, m2):
-        col = np.where(mm[:, x] > 0)[0]
-        if len(col) < 5:
-            continue
-        y0, y1 = col.min(), col.max()
-        v, s = hsv[y0 : y1 + 1, x, 2], hsv[y0 : y1 + 1, x, 1]
-        bright = (v > np.percentile(v, 62)) & (s <= np.percentile(s, 60))
-        rows = np.where(bright)[0]
-        if len(rows) < 3:
-            continue
-        top = int(y0 + rows.min())
-        bottom = int(min(top + max(3.0, (y1 - y0) * 0.45), y0 + int(rows.max()) + 6))
-        teeth[top:bottom, x] = 255
-    teeth &= mm
-    inside = A[mm > 0]
-    dark = np.median(inside[inside[:, ::-1].astype(int).sum(1) < np.percentile(inside[:, ::-1].astype(int).sum(1), 30)], axis=0) if len(inside) else np.array([30, 16, 20])
-    low = A.copy()
-    low[teeth > 0] = np.clip(dark * 0.8, 0, 255)
-    low = cv2.inpaint(low, cv2.dilate(teeth, np.ones((5, 5), np.uint8)), 4, cv2.INPAINT_TELEA)
-    f = cv2.GaussianBlur((mm > 0).astype(np.float32), (0, 0), 1.5)[..., None]
-    low = (low * f + np.full_like(A, np.clip(dark * 0.5, 0, 255)) * (1 - f)).astype(np.uint8)
-    upper = A.copy()
-    for x in range(m0, m2):
-        col = np.where(teeth[:, x] > 0)[0]
-        if len(col) > 3:
-            e = col.max()
-            ref = A[max(0, e - 8) : max(1, e - 4), x].reshape(-1, 3).mean(0)
-            for y in range(max(0, e - 24), e):
-                if teeth[y, x] == 0:
-                    upper[y, x] = np.clip(ref * (1 - 0.45 * np.clip((e - 6 - y) / 18, 0, 1)), 0, 255)
-            teeth[max(0, e - 24) : e, x] = 255
-    teeth = cv2.GaussianBlur(teeth, (0, 0), 0.9)
+    mm = cv2.erode(mm, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+    # край смягается на 1.8 px: с бинарной альфой по кантру губ читается «вырез»
+    a = (cv2.GaussianBlur(mm, (0, 0), 1.8).astype(np.float32) / 255.0)[..., None]
+    f32 = A.astype(np.float32)
+    base32 = B.astype(np.float32)  # не skin! это имя — массив индексов треугольников кожи
+    # полость снята вчетверо темнее лица, а шейдер ещё и множит пластину;
+    # гамма 0.62 поднимает тени, не выбивая зубы (200 -> 222)
+    cav = np.clip(np.power(np.clip(f32 / 255.0, 0.0, 1.0), 0.62) * 255.0, 0.0, 255.0)
+    # «пол» под пластиной — та же фотография, но с тёплой тенью зева вместо
+    # черноты: при малом открытии виден именно он, и чёрным он быть не должен
+    warm = np.array([26.0, 20.0, 44.0], np.float32)  # BGR
+    floor = np.clip(0.55 * f32 + 0.45 * warm, 0.0, 255.0)
+    # вне кантура — кожа с base: полуоткрытый mesh доезжает до линии смыкания
+    # губ, и там должны быть губы, а не фотография раскрытого рта
+    plate = np.clip(cav * a + base32 * (1.0 - a), 0.0, 255.0).astype(np.uint8)
+    low = np.clip(floor * a + base32 * (1.0 - a), 0.0, 255.0).astype(np.uint8)
+    teeth = np.dstack([plate, np.clip(a[..., 0] * 255.0, 0.0, 255.0).astype(np.uint8)])
 
     out.mkdir(parents=True, exist_ok=True)
     mouth_box = box_of(wA > 0.05, uv_a, 8, [m0, m1, m2, m3])
@@ -458,7 +447,7 @@ def build(root: Path, out: Path) -> int:
         imwrite(str(out / "blink.jpg"), poses["blink"][0][by0:by1, bx0:bx1], q)
     imwrite(str(out / "eyes.jpg"), eyes_img, q)
     imwrite(str(out / "mouth.jpg"), low[m1:m3, m0:m2], q)
-    imwrite(str(out / "teeth.png"), cv2.merge([upper, teeth])[m1:m3, m0:m2])
+    imwrite(str(out / "teeth.png"), teeth[m1:m3, m0:m2])
 
     R = lambda x, n=1: np.round(np.asarray(x, float).ravel(), n).tolist()
     rig = {

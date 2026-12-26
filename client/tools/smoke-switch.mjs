@@ -70,7 +70,14 @@ async function main() {
     });
     await settle(page, "faceRig", 1.4);
     const cav = await mouthCavity(page);
-    record("Вера: полость рта не чёрная дыра", !!cav && cav.mean >= 60 && cav.dark <= 45, cav ? `средняя ${cav.mean}, тёмных ${cav.dark}%` : "bitmap не читается");
+    record("Вера: полость рта не чёрная дыра", !!cav && cav.cavity.mean >= 70 && cav.cavity.dark <= 42, cav ? `средняя ${cav.cavity.mean}, тёмных ${cav.cavity.dark}%` : "bitmap не читается");
+    await page.evaluate(() => {
+      window.faceRig.setChannel("open", 1);
+      window.faceRig.setMouth({ open: 1, wide: 0.1, pucker: 0, press: 0, upperLip: 0 });
+    });
+    await settle(page, "faceRig", 1.4);
+    const full = await mouthCavity(page);
+    record("Вера: в открытом рту видны зубы", !!full && full.teeth.p95 >= 105 && full.cavity.mean >= 55, full ? `верх полости p95 ${full.teeth.p95}, средняя полости ${full.cavity.mean}` : "bitmap не читается");
   }
 
   const back = await selectCharacter(page, "мила", "faceRig");

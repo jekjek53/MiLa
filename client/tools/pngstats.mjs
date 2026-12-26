@@ -72,16 +72,19 @@ export function groupStats(file, box) {
   const x0 = Math.max(0, Math.round(nx * w)), y0 = Math.max(0, Math.round(ny * h));
   const x1 = Math.min(w, Math.round((nx + nw) * w)), y1 = Math.min(h, Math.round((ny + nh) * h));
   let n = 0, sum = 0, dark = 0, bright = 0;
+  const lum = [];
   for (let py = y0; py < y1; py++)
     for (let px = x0; px < x1; px++) {
-      {
-        const i = (py * w + px) * 3;
+      const i = (py * w + px) * 3;
       const l = rgb[i] * 0.2126 + rgb[i + 1] * 0.7152 + rgb[i + 2] * 0.0722;
       n++; sum += l;
-        if (l < 45) dark++;
-        if (l > 150) bright++;
-      }
+      lum.push(l);
+      if (l < 45) dark++;
+      if (l > 150) bright++;
     }
   if (!n) return null;
-  return { px: n, mean: +(sum / n).toFixed(1), dark: +((100 * dark) / n).toFixed(1), bright: +((100 * bright) / n).toFixed(1) };
+  // p95 — «самое светлое, что есть в боксе»: зубной ряд занимает несколько
+  // процентов площади, поэтому средняя его не видит, а перцентиль видит
+  lum.sort((a, b) => a - b);
+  return { px: n, mean: +(sum / n).toFixed(1), dark: +((100 * dark) / n).toFixed(1), bright: +((100 * bright) / n).toFixed(1), p95: +lum[Math.min(lum.length - 1, Math.floor(lum.length * 0.95))].toFixed(1) };
 }

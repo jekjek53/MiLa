@@ -135,26 +135,32 @@ async function main() {
     });
     record("Мила: открытый рот гасит закрытогубые клетки", mix[0] === "aa" && mix[1] < 0.1, `${mix[0]}, pucker=${mix[1].toFixed(2)}`);
 
-    // «Чёрный рот»: группа рта раньше штамповала пластину зубов поверх LUT —
-    // тёмный прямоугольник, видимый даже при закрытом рте. Мимика не читается
-    // по скриншотам (лицо дышит), но яркость полости читается: измеряем бокс
-    // «Чёрный рот»: у рига с LUT группа полости рта не должна ничего рисовать
-    // (пластина зубов stamp'ила по губам чёрную полосу) и не должна разрастаться:
-    // если геометрия ртов станет полноценной, а плагина — тёмной, дефект вернётся.
+    // «Чёрный рот». Группа рта в покое — это шов по линии смыкания губ (её
+    // намеренно кладёт на seam build_face_rig), а при открытии цели `open`
+    // раскрывают её до кантура губ кадра aa: 284 px² -> 5679 px² у Милы. Если
+    // раскрытие пропадёт, полость перестанет закрываться пластиной и под mesh
+    // высветится дыра. Бокс считается и в покое, и с целью open.
     const mouthGeo = await page.evaluate(() => {
-      const rig = window.faceRig.bundle.rig, v = [...new Set(rig.mouth)], P = rig.uvA, cb = rig.crop.mouth;
+      const rig = window.faceRig.bundle.rig, v = [...new Set(rig.mouth)], P = rig.pos, O = rig.targets.open;
+      const cb = rig.crop.mouth, ref = (cb[2] - cb[0]) * (cb[3] - cb[1]);
       const ext = (arr) => {
         let a = Infinity, z = -Infinity;
-        for (const q of arr) { if (!(q < a)) continue; a = q; }
-        for (const q of arr) { if (!(q > z)) continue; z = q; }
+        for (const q of arr) { if (!(q < a)) continue; }
+        for (let q of arr) { if (q < a) a = q; if (q > z) z = q; }
         return [a, z];
       };
-      const [x0, x1] = ext(v.map((i) => P[i * 2])), [y0, y1] = ext(v.map((i) => P[i * 2 + 1]));
-      const ref = (cb[2] - cb[0]) * (cb[3] - cb[1]);
-      const share = Number.isFinite(x0 + x1 + y0 + y1) && ref > 0 ? ((x1 - x0) * (y1 - y0)) / ref : -1;
-      return { share, verts: v.length, hasLut: !!rig.lut, cb };
+      const bbox = (add) => {
+        const [x0, x1] = ext(v.map((i) => P[i * 2] + (add ? O[i * 2] : 0)));
+        const [y0, y1] = ext(v.map((i) => P[i * 2 + 1] + (add ? O[i * 2 + 1] : 0)));
+        return Number.isFinite(x0 + x1 + y0 + y1) ? (x1 - x0) * (y1 - y0) : -1;
+      };
+      return { rest: bbox(false) / ref, open: bbox(true) / ref, verts: v.length, hasLut: !!rig.lut };
     });
-    record("Мила: проход полости рта выключен (риг с LUT)", mouthGeo.hasLut && mouthGeo.share >= 0 && mouthGeo.share < 0.25, `вершин ${mouthGeo.verts}, bbox группы = ${(mouthGeo.share * 100).toFixed(0)}% бокса ${mouthGeo.cb}`);
+    record(
+      "Мила: группа рта раскрывается вместе с челюстью",
+      mouthGeo.hasLut && mouthGeo.open >= 0.1 && mouthGeo.open >= mouthGeo.rest * 3,
+      `вершин ${mouthGeo.verts}, bbox ${(mouthGeo.rest * 100).toFixed(1)}% бокса в покое -> ${(mouthGeo.open * 100).toFixed(1)}% при open=1`,
+    );
     // яркость рта в боксе LUT — по первоисточнику: клетка «open» в lut.jpg имеет
     // среднюю 101.9 в тех же координатах, падение на треть и есть «чёрный рот»
     const boxNorm = await page.evaluate(() => {
@@ -188,7 +194,16 @@ async function main() {
     const mOpen = await mouthShot("mouth-open", 0.6);
     record("Мила: открытый рот не темнее фотографии рта", !!mOpen && mOpen.mean >= 84 && mOpen.dark <= 20, mOpen ? `средняя ${mOpen.mean}, тёмных ${mOpen.dark}%, светлых ${mOpen.bright}%` : "bitmap не читается");
     const cavM = await mouthCavity(page);
-    record("Мила: полость рта не чёрная дыра", !!cavM && cavM.mean >= 60 && cavM.dark <= 45, cavM ? `средняя ${cavM.mean}, тёмных ${cavM.dark}%` : "bitmap не читается");
+    record("Мила: полость рта не чёрная дыра", !!cavM && cavM.cavity.mean >= 70 && cavM.cavity.dark <= 42, cavM ? `средняя ${cavM.cavity.mean}, тёмных ${cavM.cavity.dark}%` : "bitmap не читается");
+    // полностью открыт: в верхней полосе полости обязан быть светлый зубной ряд.
+    // Синтетическая пластина давала p95 73 (Мила) и 98 (Вера), фотография — 114 и 137
+    await page.evaluate(() => {
+      window.faceRig.setChannel("open", 1);
+      window.faceRig.setMouth({ open: 1, wide: 0.15, pucker: 0, press: 0, upperLip: 0 });
+    });
+    await settle(page, "faceRig", 1.4);
+    const full = await mouthCavity(page);
+    record("Мила: в открытом рту видны зубы", !!full && full.teeth.p95 >= 105 && full.cavity.mean >= 55, full ? `верх полости p95 ${full.teeth.p95}, средняя полости ${full.cavity.mean}` : "bitmap не читается");
     const mShut = await mouthShot("mouth-shut", 0);
     record("Мила: закрытый рот не затемнён пластиной зубов", !!mShut && mShut.mean >= 90 && mShut.dark <= 12, mShut ? `средняя ${mShut.mean}, тёмных ${mShut.dark}%` : "bitmap не читается");
     await clear();
