@@ -71,6 +71,15 @@ POSE_TARGETS = {
     "squint": "squint", "lidup": "lidUp", "fv": "upperLip", "smirk": "smirk",
 }
 REQUIRED = ("open", "blinkL", "blinkR")
+
+# Клетки LUT рта: (имя, кадр-фото, цель, чьим смещением сдвигаем UV при выборке).
+# rest — сама база: её клетка нужна, чтобы в покое LUT смешивался в ноль без
+# скачка. Кадр не снят — клетка выпадает (см. states в rig.json).
+LUT_STATES = [
+    ("rest", None, None), ("smile", "smile", "smile"), ("ee", "ee", "wide"),
+    ("open", "open", "openSoft"), ("aa", "aa", "open"), ("pucker", "pucker", "pucker"),
+    ("press", "press", "press"), ("fv", "fv", "upperLip"), ("smirk", "smirk", "smirk"),
+]
 STEP = 30  # шаг решётки фона, px
 
 
@@ -412,6 +421,35 @@ def build(root: Path, out: Path) -> int:
     blink_box = box_of(wK > 0.05, uv_k, 8, [ex0, ey0, ex1, ey1])
     m0, m1, m2, m3 = mouth_box
     bx0, by0, bx1, by1 = blink_box
+    # --- LUT рта: сетка 3x3 настоящих фотографий состояний губ ---
+    # Клетка state кропается из выровненного по кости кадра общим боксом, а
+    # сэмплируется шейдером по UV, смещённому целью state: фото губ лежат там,
+    # куда mesh уехал в этом состоянии.
+    lut_src = {n: (f, t) for n, f, t in LUT_STATES}
+    lut_names = []
+    lut_uvs = {}
+    for n, f, t in LUT_STATES:
+        if f is not None and f not in poses:
+            continue
+        if t is not None and t not in T:
+            continue
+        lut_names.append(n)
+        lut_uvs[n] = V.copy() if t is None else V + T[t]
+    lut_box = None
+    for n in lut_names:
+        bx = box_of(wA > 0.05, lut_uvs[n], 8, [m0, m1, m2, m3])
+        lut_box = bx if lut_box is None else [min(lut_box[0], bx[0]), min(lut_box[1], bx[1]), max(lut_box[2], bx[2]), max(lut_box[3], bx[3])]
+    lut_box = [int(lut_box[0]), int(lut_box[1]), int(lut_box[2]), int(lut_box[3])]
+    lx0, ly0, lx1, ly1 = lut_box
+    cw, ch = lx1 - lx0, ly1 - ly0
+    grid = np.zeros((ch * 3, cw * 3, 3), np.uint8)
+    for i, n in enumerate(lut_names):
+        f = lut_src[n][0]
+        img = B if f is None else poses[f][0]
+        x, y = (i % 3) * cw, (i // 3) * ch
+        grid[y : y + ch, x : x + cw] = img[ly0:ly1, lx0:lx1]
+    imwrite(str(out / "lut.jpg"), grid, [cv2.IMWRITE_JPEG_QUALITY, 92])
+
     crop = {"aa": mouth_box, "blink": blink_box, "eyes": [int(ex0), int(ey0), int(ex1), int(ey1)], "mouth": mouth_box}
     q = [cv2.IMWRITE_JPEG_QUALITY, 95]
     imwrite(str(out / "base.jpg"), B, [cv2.IMWRITE_JPEG_QUALITY, 93])
@@ -440,6 +478,15 @@ def build(root: Path, out: Path) -> int:
         "skin": skin.ravel().tolist(),
         "eyes": tri[eyes_tri].ravel().tolist(),
         "mouth": tri[mouth_tri].ravel().tolist(),
+        "lut": {
+            "states": lut_names,
+            # cell[s] фоткается из кадра state, но сэмплируется по V + T[uvTargets[s]];
+            # пустая строка = без смещения (rest)
+            "uvTargets": [lut_src[n][1] or "" for n in lut_names],
+            "cell": [cw, ch],
+            "box": lut_box,
+            "grid": [3, 3],
+        },
     }
 
     (out / "rig.json").write_text(json.dumps(rig, separators=(",", ":")))
@@ -457,7 +504,7 @@ def build(root: Path, out: Path) -> int:
     print(f"вершин {N}; треугольники: кожа {len(skin)}, глаза {len(tri[eyes_tri])}, рот {len(tri[mouth_tri])}")
     print(f"цели ({len(T)}): {', '.join(sorted(T))}")
     print(f"pivot [{round(mouth_c[0])}, {round(chin_y + face_w * 0.42)}], eyeSplit {round((E['L']['center'][0] + E['R']['center'][0]) / 2)}")
-    for name in ("base", "aa", "blink", "eyes", "mouth", "teeth"):
+    for name in ("base", "aa", "blink", "eyes", "mouth", "teeth", "lut"):
         p = out / (name + (".png" if name == "teeth" else ".jpg"))
         print(f"  {p.name}: {p.stat().st_size // 1024} КБ" if p.exists() else f"  {p.name}: НЕТ")
     return 0

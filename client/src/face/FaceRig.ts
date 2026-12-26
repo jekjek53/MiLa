@@ -5,10 +5,15 @@ import { VERA, type Rig, type RigBundle } from "./rigBundle";
 
 const VERT = `#version 300 es
 in vec2 aFinal; in vec2 aRest; in vec2 aBase; in vec2 aUvA; in vec2 aUvK; in float aWA; in float aWK;
+in vec2 aL0; in vec2 aL1; in vec2 aL2; in vec2 aL3; in vec2 aL4; in vec2 aL5; in vec2 aL6; in vec2 aL7; in vec2 aL8;
 uniform vec2 uSize; uniform float uZoom; uniform vec2 uBlink; uniform float uEyeSplit;
-out vec2 vRest; out vec2 vB; out vec2 vA; out vec2 vK; out float vWA; out float vWK;
+out vec2 vRest; out vec2 vB; out vec2 vA; out vec2 vK; out float vWA; out float vWK; out vec2 vL[9];
 void main(){
   vRest=aRest; vB=aBase; vA=aUvA; vK=aUvK; vWA=aWA;
+  // массив in-атрибутов в ESSL 3.00 запрещён — девять скаляров в массив varying
+  vec2 lut9[9];
+  lut9[0]=aL0; lut9[1]=aL1; lut9[2]=aL2; lut9[3]=aL3; lut9[4]=aL4; lut9[5]=aL5; lut9[6]=aL6; lut9[7]=aL7; lut9[8]=aL8;
+  for (int i = 0; i < 9; i++) vL[i]=lut9[i];
   vWK=aWK*(aBase.x<uEyeSplit ? uBlink.x : uBlink.y);
   vec2 c=(aFinal/uSize*2.-1.)*uZoom;
   gl_Position=vec4(c.x,-c.y,0.,1.);
@@ -16,17 +21,33 @@ void main(){
 
 const FRAG = `#version 300 es
 precision highp float;
-in vec2 vRest; in vec2 vB; in vec2 vA; in vec2 vK; in float vWA; in float vWK;
+in vec2 vRest; in vec2 vB; in vec2 vA; in vec2 vK; in float vWA; in float vWK; in vec2 vL[9];
 uniform int uMode; uniform vec2 uSize; uniform float uOpenMix; uniform float uOpen;
 uniform vec4 uCropA; uniform vec4 uCropK; uniform vec4 uCropE; uniform vec4 uCropM;
 uniform vec2 uGaze; uniform vec2 uIrisL; uniform vec2 uIrisR; uniform vec2 uJaw; uniform float uEyeSplit;
 uniform sampler2D tBase; uniform sampler2D tA; uniform sampler2D tK; uniform sampler2D tE; uniform sampler2D tM; uniform sampler2D tT;
+uniform sampler2D tLUT; uniform float uW[9]; uniform vec4 uCropL; uniform int uHasLut;
 out vec4 o;
 vec2 cuv(vec2 p, vec4 c){ return (p-c.xy)/(c.zw-c.xy); }
 void main(){
   if(uMode==0){
     vec3 col=texture(tBase,vB/uSize).rgb;
-    col=mix(col,texture(tA,cuv(vA,uCropA)).rgb,vWA*uOpenMix);
+    if(uHasLut==1 && vWA>0.004){
+      // Губы — сетка настоящих фотографий: клетка i (состояние) берётся по
+      // своему UV vL[i] (= покой + цель состояния), смешанные весом uW[i].
+      // Одна пластина «aa» на весь рот растягивала улыбку в «У» — это и была
+      // «резина» на губах.
+      vec3 acc=vec3(0.0);
+      for(int i=0;i<9;i++){
+        if(uW[i]>0.003){
+          vec2 uv=clamp(cuv(vL[i],uCropL),0.0,1.0);
+          acc+=texture(tLUT,(vec2(float(i-(i/3)*3),float(i/3))+uv)/3.0).rgb*uW[i];
+        }
+      }
+      col=mix(col,acc,vWA);
+    } else {
+      col=mix(col,texture(tA,cuv(vA,uCropA)).rgb,vWA*uOpenMix);
+    }
     col=mix(col,texture(tK,cuv(vK,uCropK)).rgb,vWK);
     o=vec4(col,1.);
   } else if(uMode==1){
@@ -126,6 +147,9 @@ export class FaceRig {
   private gzSp = { x: 0, v: 0 };
   private gySp = { x: 0, v: 0 };
   private userTalkT = 0;
+  /** Веса клеток LUT рта (нормированные), индекс = позиция в lut.states. */
+  private lutW: Float32Array | null = null;
+  private lutStates: string[] = [];
   readonly stats = { nods: 0 };
 
   constructor(canvas: HTMLCanvasElement, bundle: RigBundle = VERA) {
@@ -196,6 +220,48 @@ export class FaceRig {
    * Собеседник говорит (interim-результат распознавания). Риг сам решает,
    * когда отреагировать кивком; вызывается на каждое обновление текста.
    */
+  /**
+   * Веса девяти состояний губ из текущих каналов: при открытом рте
+   * улыбочные/трубочные клетки гасятся (их фото — закрытый рот, нащупать
+   * им открытый нельзя), при закрытом доминирует снятое выражение.
+   */
+  lutWeights(out?: Float32Array): Float32Array {
+    const w = out ?? new Float32Array(9);
+    w.fill(0);
+    if (!this.lutStates.length) return w;
+    const c = this.cur as Record<string, number>;
+    const open = Math.max(0, c.open ?? 0);
+    const wide = Math.max(0, c.wide ?? 0);
+    const pucker = Math.max(0, c.pucker ?? 0);
+    const press = Math.max(0, c.press ?? 0);
+    const lip = Math.max(0, c.upperLip ?? 0);
+    const smile = Math.max(0, c.smile ?? 0);
+    const smirk = Math.max(0, c.smirk ?? 0);
+    const mOpen = smooth(open, 0.12, 0.85);
+    const score: Record<string, number> = {
+      rest: Math.max(0, 1 - open - smile * 0.9 - pucker - press - wide - lip - smirk),
+      aa: open * open,
+      open: open * (1 - open) * 1.2,
+      smile: smile * (1 - mOpen) * 0.9,
+      ee: wide * (1 - mOpen * 0.6),
+      pucker: pucker * (1 - mOpen),
+      press: press * (1 - mOpen),
+      fv: lip * (1 - mOpen),
+      smirk: smirk * (1 - mOpen),
+    };
+    let sum = 0;
+    this.lutStates.forEach((n, i) => {
+      const v = Math.max(0, score[n] ?? 0);
+      w[i] = v;
+      sum += v;
+    });
+    if (sum < 1e-4) {
+      w[Math.max(0, this.lutStates.indexOf("rest"))] = 1;
+      return w;
+    }
+    for (let i = 0; i < w.length; i++) w[i] /= sum;
+    return w;
+  }
   userActivity() {
     this.userTalkT = this.time;
   }
@@ -239,15 +305,43 @@ export class FaceRig {
     attr("aUvK", rig.uvK, 2);
     attr("aWA", rig.wA, 1);
     attr("aWK", rig.wK, 1);
+    const lut = (rig as unknown as { lut?: { states: string[]; uvTargets: string[]; box: number[] } }).lut;
+    const hasLut = !!lut && !!lut.states.length && !!imgs[6];
+    if (lut) {
+      const data = new Float32Array(this.N * 18);
+      for (let s = 0; s < Math.min(9, lut.states.length); s++) {
+        const tgt = lut.uvTargets[s] ? (rig.targets as Record<string, number[]>)[lut.uvTargets[s]] : null;
+        for (let i = 0; i < this.N; i++) {
+          data[i * 18 + s * 2] = rig.pos[i * 2] + (tgt ? tgt[i * 2] : 0);
+          data[i * 18 + s * 2 + 1] = rig.pos[i * 2 + 1] + (tgt ? tgt[i * 2 + 1] : 0);
+        }
+      }
+      const b = gl.createBuffer()!;
+      this.buffers.push(b);
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      for (let i = 0; i < 9; i++) {
+        const loc = gl.getAttribLocation(p, "aL" + i);
+        if (loc < 0) continue;
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 72, i * 8);
+      }
+    }
 
     const indices = gl.createBuffer()!;
     this.buffers.push(indices);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([...rig.skin, ...rig.eyes, ...rig.mouth]), gl.STATIC_DRAW);
 
-    ["uSize", "uZoom", "uBlink", "uMode", "uOpenMix", "uOpen", "uCropA", "uCropK", "uCropE", "uCropM", "uGaze", "uIrisL", "uIrisR", "uJaw", "uEyeSplit"].forEach(
+    ["uSize", "uZoom", "uBlink", "uMode", "uOpenMix", "uOpen", "uCropA", "uCropK", "uCropE", "uCropM", "uGaze", "uIrisL", "uIrisR", "uJaw", "uEyeSplit", "uW", "uCropL", "uHasLut"].forEach(
       (n) => (this.uni[n] = gl.getUniformLocation(p, n)),
     );
+    gl.uniform1i(this.uni.uHasLut, hasLut ? 1 : 0);
+    if (lut) {
+      gl.uniform4fv(this.uni.uCropL, lut.box);
+      this.lutW = new Float32Array(9);
+      this.lutStates = lut.states.slice(0, 9);
+    }
     gl.uniform2f(this.uni.uSize, W, H);
     gl.uniform1f(this.uni.uZoom, ZOOM);
     gl.uniform1f(this.uni.uEyeSplit, EYE_SPLIT);
@@ -259,7 +353,8 @@ export class FaceRig {
     gl.uniform2fv(this.uni.uIrisR, rig.iris[1]);
     gl.uniform2fv(this.uni.uJaw, JAW);
 
-    ["tBase", "tA", "tK", "tE", "tM", "tT"].forEach((n, i) => {
+    ["tBase", "tA", "tK", "tE", "tM", "tT", "tLUT"].forEach((n, i) => {
+      if (!imgs[i]) return;
       gl.activeTexture(gl.TEXTURE0 + i);
       const texture = gl.createTexture()!;
       this.textures.push(texture);
@@ -413,6 +508,7 @@ export class FaceRig {
     gl.uniform2f(this.uni.uBlink, smooth(bl, 0.05, 0.85), smooth(bl, 0.05, 0.85));
     gl.uniform1f(this.uni.uOpen, clamp(this.cur.open));
     gl.uniform1f(this.uni.uOpenMix, smooth(this.cur.open, 0.02, 0.5));
+    if (this.lutW) gl.uniform1fv(this.uni.uW, this.lutWeights(this.lutW));
     gl.uniform2f(this.uni.uGaze, p.gazeX, p.gazeY);
   }
 

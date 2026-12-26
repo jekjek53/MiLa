@@ -27,6 +27,7 @@ import json
 import sys
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -121,6 +122,61 @@ def main(path: Path) -> int:
         mark = "OK  " if share < 0.15 else ("FAIL" if share > 0.4 else "WARN")
         print(f"{mark} пластина {plate}: {out.sum()}/{live.sum()} вершин ({share:.0%}) смотрят за пределы кропа")
         bad += mark == "FAIL"
+
+    # --- LUT рта: структура, покрытие кропом и честность клеток ---
+    lut = rig.get("lut")
+    if lut:
+        print(f"OK   lut: клеток {len(lut['states'])} ({', '.join(lut['states'])}), бокс {lut['box']}, ячейка {lut['cell']}")
+        states, uvs = lut["states"], lut["uvTargets"]
+        if len(states) != len(uvs) or not 1 <= len(states) <= 9:
+            print(f"FAIL lut: states={len(states)} uvTargets={len(uvs)}")
+            bad += 1
+        else:
+            x0, y0, x1, y1 = lut["box"]
+            w = np.array(rig["wA"], float) > 0.05
+            miss = 0
+            for name, tgt in zip(states, uvs):
+                uv = pos + (np.array(rig["targets"][tgt], float).reshape(-1, 2) if tgt else 0.0)
+                out = w & ((uv[:, 0] < x0) | (uv[:, 0] > x1) | (uv[:, 1] < y0) | (uv[:, 1] > y1))
+                share = float(out.sum() / max(1, w.sum()))
+                if share > 0.15:
+                    print(f"FAIL lut клетка {name}: {out.sum()}/{w.sum()} губных вершин за боксом LUT")
+                    miss += 1
+            bad += min(1, miss)
+            # содержимое клеток: сверяем lut.jpg с base.jpg. «rest» обязана
+            # совпадать с базой (иначе в покое лицо подменится другой фоткой),
+            # а снятые состояния — отличаться (иначе генератор вернул копию)
+            from build_face_rig import imread
+            lut_im = imread(str(path.parent / "lut.jpg"))
+            base_im = imread(str(path.parent / "base.jpg"))
+            cw, chh = lut["cell"]
+            if lut_im is None or base_im is None:
+                print("FAIL lut: не читается lut.jpg/base.jpg")
+                bad += 1
+            else:
+                def cell(i):
+                    return lut_im[(i // 3) * chh : (i // 3 + 1) * chh, (i % 3) * cw : (i % 3 + 1) * cw]
+                def crop(i):
+                    return base_im[int(y0) + (i // 3) * 0 : int(y1), int(x0) : int(x1)]
+                rest_i = states.index("rest") if "rest" in states else -1
+                if rest_i >= 0:
+                    b = cv2.resize(crop(rest_i).astype(np.float32), (cw, chh))
+                    d = float(np.abs(cell(rest_i).astype(np.float32) - b).mean())
+                    if d > 12:
+                        print(f"FAIL lut rest: отличается от base на {d:.1f} (ожидаем то же лицо)")
+                        bad += 1
+                for i, name in enumerate(states):
+                    if name == "rest":
+                        continue
+                    tgt = uvs[i]
+                    if not tgt:
+                        continue
+                    moved = np.hypot(*np.array(rig["targets"][tgt], float).reshape(-1, 2)[w].T)
+                    if np.percentile(moved, 90) < 2:
+                        continue  # клетка почти не двигается — сравнение бессмысленно
+                    if rest_i >= 0 and float(np.abs(cell(i).astype(np.float32) - cell(rest_i).astype(np.float32)).mean()) < 4:
+                        print(f"WARN lut клетка {name}: идентична rest — кадр, похоже, копия базы")
+                        bad += 1
 
     print(f"\n{'цель':10s} " + "".join(f"{k:>13s}" for k in groups))
     # цели в rig.json — это смещения вершин (FaceRig делает rest += target * w),

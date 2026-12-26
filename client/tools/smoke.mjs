@@ -67,6 +67,10 @@ async function main() {
         for (const c of window.faceRig.channels) window.faceRig.setChannel(c, null);
       });
     const floor = { open: 8, smile: 4, browUp: 3, pucker: 8 };
+    // LUT: канал обязан выбирать правильную фотографию губ. Argmax весов —
+    // по ИМЕНИ состояния (не по индексу), поэтому перестановка клеток в
+    // rig.json тест не ломает, а рассогласование имя→фото — ломает.
+    const lutWant = { open: "aa", smile: "smile", browUp: "rest", pucker: "pucker" };
     for (const [ch, min] of Object.entries(floor)) {
       await clear();
       await settle(page, "faceRig", 0.9);
@@ -90,7 +94,31 @@ async function main() {
         peak >= min && moved >= 20,
         `${peak.toFixed(1)} px`,
       );
+      const argmax = await page.evaluate(() => {
+        const w = Array.from(window.faceRig.lutWeights());
+        const st = window.faceRig.lutStates;
+        let k = 0;
+        for (let i = 1; i < st.length; i++) if (w[i] > w[k]) k = i;
+        return st[k];
+      });
+      record(`Мила: LUT на «${ch}» берёт клетку «${lutWant[ch]}»`, argmax === lutWant[ch], `факт ${argmax}`);
     }
+    // гибрид: открытый рот запрещает закрытогубые клетки, даже если трубочка
+    // задана на максимум — иначе «У» посреди слова выглядело бы закрытым ртом
+    await page.evaluate(() => {
+      window.faceRig.setChannel("open", 1);
+      window.faceRig.setChannel("pucker", 1);
+    });
+    await settle(page, "faceRig", 1.3);
+    const mix = await page.evaluate(() => {
+      const w = Array.from(window.faceRig.lutWeights());
+      const st = window.faceRig.lutStates;
+      let k = 0;
+      for (let i = 1; i < st.length; i++) if (w[i] > w[k]) k = i;
+      return [st[k], w[st.indexOf("pucker")]];
+    });
+    record("Мила: открытый рот гасит закрытогубые клетки", mix[0] === "aa" && mix[1] < 0.1, `${mix[0]}, pucker=${mix[1].toFixed(2)}`);
+
     await clear();
     await settle(page, "faceRig", 0.9);
     const before = await snap();
