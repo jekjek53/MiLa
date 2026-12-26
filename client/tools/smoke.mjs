@@ -50,9 +50,6 @@ async function main() {
     const b = await shot(page, "mila-think");
     record("Мила: картинка меняется между позами", changed(a, b), `${a.kb} -> ${b.kb} КБ`);
 
-    // Мимика: канал обязан доходить до сетки. По скриншотам это не проверить —
-    // лицо непрерывно дышит, два кадра различаются всегда; читаем rest. Ждём по
-    // времени симуляции, а не по часам: на swiftshader rAF идёт ~7 кадров/с.
     // Мимика: канал обязан дождаться сетки. По скриншотам это не проверить —
     // лицо непрерывно дышит, два кадра различаются всегда; читаем rest. Ждём по
     // времени симуляции: на swiftshader rAF идёт ~7 кадров/с. Моргание на время
@@ -104,6 +101,57 @@ async function main() {
     for (let i = 0; i < before.length; i++) bl = Math.max(bl, Math.abs(during[i] - before[i]));
     record("Мила: моргание двигает сетку (≥2 px)", bl >= 2, `${bl.toFixed(1)} px`);
   }
+
+    // финальный честный замер: трасса yaw по ходу симуляции одним циклом
+    const path = await page.evaluate(async () => {
+      const rig = window.faceRig;
+      window.faceAgent.setHeld("calm");
+      window.faceAgent.setPhase("idle");
+      await new Promise((done) => {
+        const t0 = rig.time;
+        const poll = () => (rig.time - t0 >= 1.4 ? done(null) : setTimeout(poll, 80));
+        poll();
+      });
+      const start = rig.pose.yaw;
+      window.faceAgent.setHeld(null);
+      window.faceAgent.setPhase("thinking");
+      const t0 = rig.time;
+      const track = [];
+      await new Promise((done) => {
+        const poll = () => {
+          track.push([rig.time - t0, rig.pose.yaw]);
+          rig.time - t0 >= 3 ? done(null) : setTimeout(poll, 60);
+        };
+        poll();
+      });
+      return { start, track };
+    });
+    {
+      const { start, track } = path;
+      const finish = track[track.length - 1][1];
+      const span = finish - start;
+      let t = -1;
+      for (const [dt, y] of track) {
+        if ((y - start) / span >= 0.9) { t = dt; break; }
+      }
+      record("Мила: поза доходит до 90% быстрее 0.85 c (баллистика)", t >= 0 && t <= 0.85, `t90=${t.toFixed(2)} c, шаг ${(span * 57.3).toFixed(1)}°`);
+    }
+
+    // Активное слушание: пока «говорит» собеседник (поток interim-текста),
+    // агент обязан кивать. Счётчик/stats — не пиксели: детерминированно.
+    const nods = await page.evaluate(async () => {
+      const rig = window.faceRig;
+      window.faceAgent.setHeld(null);
+      window.faceAgent.setPhase("listening");
+      const n0 = rig.stats.nods;
+      const t0 = rig.time;
+      while (rig.time - t0 < 9) {
+        rig.userActivity(); // собеседник ещё говорит
+        await new Promise((r) => setTimeout(r, 120));
+      }
+      return rig.stats.nods - n0;
+    });
+    record("Мила: слушая кивает (≥1 микрокивок за 9 c речи)", nods >= 1, `${nods}`);
 
   record("нет ошибок страницы", errors.length === 0, errors.slice(0, 2).join(" | ").slice(0, 240));
 

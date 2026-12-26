@@ -11,7 +11,9 @@ export type Channel =
   | "browInner"
   | "browDown"
   | "squint"
-  | "lidUp";
+  | "lidUp"
+  /** асимметричная улыбка (кадр smirk); нет цели в риге — канал игнорируется */
+  | "smirk";
 
 export type MouthShape = Record<"open" | "wide" | "pucker" | "press" | "upperLip", number>;
 
@@ -24,7 +26,9 @@ const pose = (p: Partial<Pose> = {}): Pose => ({ yaw: 0, pitch: 0, roll: 0, gaze
 /** Новая эмоция = новая строка в этой таблице. */
 export const MOODS: Record<Mood, { channels: Partial<Record<Channel, number>>; pose: Pose }> = {
   calm: { channels: { smile: 0.12 }, pose: pose({ yaw: -0.022, pitch: 0.012, roll: 0.008 }) },
-  smile: { channels: { smile: 1, squint: 0.8, browUp: 0.12 }, pose: pose({ yaw: 0.035, roll: 0.038, pitch: -0.022 }) },
+  // smirk — теперь настоящая фотография (кадр smirk.png у обоих): асимметрия
+  // обязательна, идеально симметричная улыбка и есть «кукла»
+  smile: { channels: { smile: 1, squint: 0.8, browUp: 0.12, smirk: 0.3 }, pose: pose({ yaw: 0.035, roll: 0.038, pitch: -0.022 }) },
   surprise: { channels: { browUp: 1, lidUp: 0.8, open: 0.2, pucker: 0.2 }, pose: pose({ yaw: 0.03, pitch: -0.085, roll: 0.012 }) },
   concern: { channels: { browInner: 1, frown: 0.7, squint: 0.2 }, pose: pose({ yaw: -0.05, roll: -0.05, pitch: 0.05 }) },
   think: {

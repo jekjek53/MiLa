@@ -1,5 +1,6 @@
 import { MOODS, type Channel, type Mood, type MouthShape, type Pose } from "./expressions";
 import { applyHeadRot, HEAD_FOCAL, makeHeadRot } from "./headTurn";
+import { springStep } from "./spring";
 import { VERA, type Rig, type RigBundle } from "./rigBundle";
 
 const VERT = `#version 300 es
@@ -87,6 +88,8 @@ export class FaceRig {
   private textures: WebGLTexture[] = [];
   private shaders: WebGLShader[] = [];
 
+  /** Пружинные состояния мимических каналов: x — значение, v — скорость. */
+  private sp: Record<string, { x: number; v: number }> = {};
   private cur: Record<string, number> = {};
   private manual: Partial<Record<Channel, number>> = {};
   private mood: Mood = "calm";
@@ -102,7 +105,28 @@ export class FaceRig {
   private nod = 0;
   private nodV = 0;
   private lift = 0;
+  private liftSp = { x: 0, v: 0 };
   private calmMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  /**
+   * Дрейф головы: не сумма синусов (метроном, который глаз считывает как
+   * «оживший портрет»), а медленное случайное блуждание с отражением от края
+   * диапазона. Три независимых оси, разная инерция.
+   */
+  private drift = [0, 0, 0];
+  private driftV = [0, 0, 0];
+  private driftT = 0;
+  /** Активное слушание: очередь микрокивков «угу», пока говорит собеседник. */
+  private nextAck = 2.4;
+  /** Микросаккады: глаз никогда не стоит идеально ровно. */
+  private micro = [0, 0];
+  private microT = 0;
+  private hySp = { x: 0, v: 0 };
+  private hpSp = { x: 0, v: 0 };
+  private hrSp = { x: 0, v: 0 };
+  private gzSp = { x: 0, v: 0 };
+  private gySp = { x: 0, v: 0 };
+  private userTalkT = 0;
+  readonly stats = { nods: 0 };
 
   constructor(canvas: HTMLCanvasElement, bundle: RigBundle = VERA) {
     this.bundle = bundle;
@@ -167,6 +191,13 @@ export class FaceRig {
   accent(power = 1) {
     this.nodV += 0.11 * power;
     this.lift = Math.min(0.5, this.lift + 0.28 * power);
+  }
+  /**
+   * Собеседник говорит (interim-результат распознавания). Риг сам решает,
+   * когда отреагировать кивком; вызывается на каждое обновление текста.
+   */
+  userActivity() {
+    this.userTalkT = this.time;
   }
   blink() {
     if (this.blinkT < 0) this.blinkT = 0;
@@ -251,14 +282,28 @@ export class FaceRig {
     const talking = this.mouth !== null;
     const ease = (from: number, to: number, rate: number) => from + (to - from) * (1 - Math.exp(-rate * dt));
 
-    this.lift = ease(this.lift, 0, 3.2);
+    // lift (ударное слово) — пружина с перелётом на возврате
+    this.liftSp = springStep(this.liftSp, 0, 4.2, 0.75, dt);
+    this.lift = this.liftSp.x;
     for (const c of CHANNELS) {
       let v = channels[c] ?? 0;
       if (talking && c === "smile") v *= 0.62;
       if (FAST.includes(c)) v = talking ? m[c as keyof MouthShape] : v;
       if (c === "browUp") v += this.lift;
       v = this.manual[c] ?? v;
-      this.cur[c] = ease(this.cur[c] ?? 0, v, FAST.includes(c) && talking ? 20 : c === "lidUp" || c.startsWith("brow") ? 8 : 5.5);
+      // Рот во время речи остаётся экспонентой (виземы идут кадр в кадр,
+      // пружина добавила бы «желе»); брови/веки/щёки — недодемпфированная
+      // пружина: рывок, перелёт ~5%, короткая доводка. Это «баллистика».
+      const sp = this.sp[c] ?? { x: v, v: 0 };
+      if (talking && FAST.includes(c)) {
+        this.cur[c] = ease(sp.x, v, 20);
+        sp.x = this.cur[c];
+        sp.v = 0;
+      } else {
+        const r = springStep(sp, v, c.startsWith("brow") ? 11 : c === "lidUp" || c === "squint" ? 9 : 7.5, c.startsWith("brow") ? 0.72 : 0.9, dt);
+        this.sp[c] = r;
+        this.cur[c] = r.x;
+      }
     }
 
     // моргание
@@ -275,25 +320,69 @@ export class FaceRig {
       }
     }
 
-    // взгляд: мелкие саккады вокруг точки внимания
+    // взгляд: крупные саккады зависят от поведения — думающий смотрит в
+    // сторону и блуждает чаще, слушающий фиксируется на лице собеседника.
     this.nextSaccade -= dt;
     if (this.nextSaccade <= 0) {
-      this.saccade = [(Math.random() - 0.5) * 2.6, (Math.random() - 0.5) * 1.6];
-      this.nextSaccade = 0.7 + Math.random() * 2.2;
+      const thinky = this.mood === "think" || this.mood === "read";
+      const a = thinky ? 6.5 : this.mood === "listen" ? 1.6 : 2.6;
+      this.saccade = [(Math.random() - 0.5) * a * 2, (Math.random() - 0.5) * a * 1.2];
+      this.nextSaccade = thinky ? 0.5 + Math.random() * 1.4 : 0.9 + Math.random() * 2.6;
+    }
+    this.microT -= dt;
+    if (this.microT <= 0) {
+      this.micro = [(Math.random() - 0.5) * 0.8, (Math.random() - 0.5) * 0.5];
+      this.microT = 0.08 + Math.random() * 0.22;
     }
     const p = this.pose;
-    p.gazeX = ease(p.gazeX, pose.gazeX + this.saccade[0], 22);
-    p.gazeY = ease(p.gazeY, pose.gazeY + this.saccade[1], 22);
+    const gz = springStep(this.gzSp, pose.gazeX + this.saccade[0] + this.micro[0], 15, 1, dt);
+    const gy = springStep(this.gySp, pose.gazeY + this.saccade[1] + this.micro[1], 12, 1, dt);
+    this.gzSp = gz; this.gySp = gy;
+    p.gazeX = gz.x;
+    p.gazeY = gy.x;
 
-    // голова: медленный дрейф + кивки
+    // голова: блуждание вместо синусов. Шаги — слабые случайные импульсы,
+    // отражение от ±1 держит амплитуду, инерция по осям разная — ритма нет.
     const k = this.calmMotion ? 0.25 : 1;
+    this.driftT -= dt;
+    if (this.driftT <= 0) {
+      for (let i = 0; i < 3; i++) this.driftV[i] += (Math.random() - 0.5) * 2.4;
+      this.driftT = 0.3 + Math.random() * 0.5;
+    }
+    const dk = [1.15, 1.0, 0.85];
+    for (let i = 0; i < 3; i++) {
+      this.driftV[i] += (this.drift[i] < -0.92 || this.drift[i] > 0.92 ? -this.drift[i] * 6 : -this.drift[i] * 0.7) * dt;
+      this.driftV[i] *= Math.exp(-1.6 * dk[i] * dt);
+      this.drift[i] = Math.max(-1.15, Math.min(1.15, this.drift[i] + this.driftV[i] * dt * dk[i]));
+    }
     this.nodV += (-this.nod * 90 - this.nodV * 13) * dt;
     this.nod += this.nodV * dt * 6;
+    // Активное слушание: пока говорит собеседник, агент каждые ~2–5 c делает
+    // микрокивок «угу» с поднятием бровей. Считаем в stats — смоук проверяет
+    // именно счётчик, иначе «кивок без причины» прошёл бы как зелёный.
+    if (this.userTalkT > 0 && this.time - this.userTalkT < 1.5 && this.mood === "listen") {
+      this.nextAck -= dt;
+      if (this.nextAck <= 0) {
+        this.nodV -= 0.34 + Math.random() * 0.2;
+        this.liftSp.v += 1.6;
+        this.stats.nods++;
+        this.nextAck = 1.8 + Math.random() * 3.4;
+      }
+    } else {
+      this.nextAck = Math.min(this.nextAck, 1.6 + Math.random() * 2.2);
+    }
     const live = talking ? 1.7 : 1;
-    p.yaw = ease(p.yaw, pose.yaw + k * live * (Math.sin(t * 0.53) * 0.038 + Math.sin(t * 1.13 + 1.3) * 0.022), 2.2);
-    p.pitch = ease(p.pitch, pose.pitch + k * live * (Math.sin(t * 0.71 + 2) * 0.018 + Math.sin(t * 1.57) * 0.008), 2.2);
-    p.roll = ease(p.roll, pose.roll + k * live * Math.sin(t * 0.39 + 0.7) * 0.016, 1.8);
-    const pitch = p.pitch + this.nod * 0.35 * k;
+    // ω 5.5–6: 90% позы за ~0.55 c вместо 1.05 c у экспоненты rate 2.2,
+    // ζ 0.72 — перелёт ~4.5%, тот самый «мышечный» щелчок вместо доплывания
+    const hy = springStep(this.hySp, pose.yaw + k * live * (this.drift[0] * 0.05 + this.drift[1] * 0.017), 5.5, 0.72, dt);
+    const hp = springStep(this.hpSp, pose.pitch + k * live * (this.drift[1] * 0.026 + this.drift[2] * 0.009), 6.0, 0.8, dt);
+    const hr = springStep(this.hrSp, pose.roll + k * live * this.drift[2] * 0.022, 4.5, 0.85, dt);
+    this.hySp = hy; this.hpSp = hp; this.hrSp = hr;
+    p.yaw = hy.x;
+    p.pitch = hp.x;
+    p.roll = hr.x;
+    // связь челюсть↔голова: на широком открытом роте голова чуть кланяется
+    const pitch = p.pitch + this.nod * 0.35 * k + (talking ? this.cur.open * 0.012 : 0);
     const breath = (Math.sin(t * 1.5) * 0.5 + 0.5) * k;
 
     // сумма форм мимики

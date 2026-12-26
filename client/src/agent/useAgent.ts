@@ -221,6 +221,8 @@ export function useAgent() {
       mic.current = listenAlways({
         onInterim: (text) => {
           setInterim(text);
+          // активное слушание: лицо реагирует, пока человек ещё говорит
+          if (text) rig.current?.userActivity?.();
           setPhase((p) => (p === "thinking" || p === "speaking" ? p : text ? "listening" : "idle"));
           if (phaseRef.current === "speaking") void bargeInRef.current?.(text);
         },

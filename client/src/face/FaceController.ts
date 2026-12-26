@@ -7,4 +7,6 @@ export interface FaceController {
   setMood(mood: Mood): void;
   setMouth(shape: MouthShape | null): void;
   accent(power?: number): void;
+  /** Собеседник говорит: риг может отреагировать кивком/мимикой слушания. */
+  userActivity?(): void;
 }
