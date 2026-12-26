@@ -178,6 +178,38 @@ def main(path: Path) -> int:
                         print(f"WARN lut клетка {name}: идентична rest — кадр, похоже, копия базы")
                         bad += 1
 
+    # геометрия группы рта: FaceRig рисует её вторым проходом. Если полоска
+    # вырождена (как сейчас: mila 284 px², vera 2095 px² при боксе ~53000 px²),
+    # то проход только мажет пластину по губам — FaceRig его отключает для рига
+    # с LUT. Цифры здесь, чтобы следующая правка not вернула чёрную полосу.
+    mv = sorted(set(rig["mouth"]))
+    if mv:
+        xs = [rig["uvA"][2 * i] for i in mv]
+        ys = [rig["uvA"][2 * i + 1] for i in mv]
+        area = max(0.0, (max(xs) - min(xs)) * (max(ys) - min(ys)))
+        cb = rig["crop"]["mouth"]
+        ref = float((cb[2] - cb[0]) * (cb[3] - cb[1]))
+        share = area / ref if ref > 0 else 0
+        note = "проход uMode==2 закрывает полость пластиной — без неё кадр темнее (см. WARN выше)" if share < 0.25 else "группа рта покрывает полость сама"
+        print(f"INFO группа рта: bbox {area:.0f} px² = {share:.0%} бокса рта, {len(mv)} вершин — {note}")
+    # пластина зубов: на mesh-риге её рисует только legacy-путь (без LUT), и она
+    # же была источником «чёрного рта» — почти полностью прозрачная и тёмная
+    teeth_p = path.parent / "teeth.png"
+    mouth_p = path.parent / "mouth.jpg"
+    if teeth_p.exists() and mouth_p.exists():
+        tp = cv2.imread(str(teeth_p), cv2.IMREAD_UNCHANGED)  # imread() режет альфу
+        mp = imread(str(mouth_p))
+        if tp is not None and mp is not None:
+            op = (tp[..., 3] > 128) if tp.ndim == 3 and tp.shape[2] == 4 else np.ones(tp.shape[:2], bool)
+            lum = (mp[..., 0] * 0.2126 + mp[..., 1] * 0.7152 + mp[..., 2] * 0.0722) if mp.ndim == 3 else mp
+            opaque = float(op.mean())
+            white = float(((lum > 150) & op).mean())
+            if opaque < 0.05 or white < 0.005:
+                bad += 1
+                print(f"WARN пластина зубов: непрозрачных {opaque:.1%}, светлых зубов {white:.1%} — при отсутствии LUT шейдер stamp'ит почти чёрный прямоугольник")
+            else:
+                print(f"OK   пластина зубов: непрозрачных {opaque:.1%}, светлых {white:.1%}")
+
     print(f"\n{'цель':10s} " + "".join(f"{k:>13s}" for k in groups))
     # цели в rig.json — это смещения вершин (FaceRig делает rest += target * w),
     # а не позиции: сравнивать их с pos бессмысленно

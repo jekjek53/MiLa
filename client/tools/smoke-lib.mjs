@@ -32,7 +32,8 @@
  */
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { groupStats } from "./pngstats.mjs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -143,6 +144,41 @@ export async function shot(page, tag) {
   await page.locator("canvas").screenshot({ path: file });
   const buf = readFileSync(file);
   return { bytes: buf, kb: +(buf.length / 1024).toFixed(1) };
+}
+
+/**
+ * Яркость полости рта: бокс берётся из центра кропа LUT (он покрывает губы),
+ * а не из группы рта — группа в обоих ригах вырождена. Нужен именно внутренний
+ * бокс: на всём кропе средняя яркость не падает даже когда между губами чёрная
+ * дыра (проверено: кроп 112, полость 45).
+ */
+export async function mouthCavity(page, handle = "faceRig") {
+  const geo = await page.evaluate(
+    (h) => {
+      const rig = window[h].bundle.rig, b = rig.lut ? rig.lut.box : rig.crop.mouth;
+      const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+      const hw = (b[2] - b[0]) * 0.25, hh = (b[3] - b[1]) * 0.12;
+      return { size: rig.size, box: [cx - hw, cy - hh, cx + hw, cy + hh] };
+    },
+    handle,
+  );
+  const url = await page.evaluate(
+    () =>
+      new Promise((done) => {
+        requestAnimationFrame(() => {
+          try {
+            done(document.querySelector("canvas").toDataURL("image/png"));
+          } catch (e) {
+            done("ERR:" + e.message);
+          }
+        });
+      }),
+  );
+  if (String(url).startsWith("ERR:")) return null;
+  const file = join(OUT, `cavity-${handle}.png`);
+  writeFileSync(file, Buffer.from(String(url).slice(String(url).indexOf(",") + 1), "base64"));
+  const b = geo.box, S = geo.size;
+  return groupStats(file, [b[0] / S[0], b[1] / S[1], (b[2] - b[0]) / S[0], (b[3] - b[1]) / S[1]]);
 }
 
 export function changed(a, b) {

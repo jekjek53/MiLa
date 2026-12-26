@@ -22,7 +22,9 @@ import {
   record,
   rigTurns,
   selectCharacter,
+  settle,
   shot,
+  mouthCavity,
   startServer,
   summary,
   waitForRig,
@@ -59,6 +61,16 @@ async function main() {
     await rigTurns(page, "faceRig", "Вера", [["think", "thinking", 6]]);
     const b = await shot(page, "vera-think");
     record("Вера: картинка меняется между позами", changed(a, b), `${a.kb} -> ${b.kb} КБ`);
+    // «чёрный рот»: у Веры LUT-клетки открытого рта темнее, чем у Милы, и если
+    // проход полости рта отключить, между губами вырастает чёрная дыра
+    // (проверено: полость 45.1 против 76.4 на HEAD).
+    await page.evaluate(() => {
+      window.faceRig.setChannel("open", 0.8);
+      window.faceRig.setMouth({ open: 0.8, wide: 0.1, pucker: 0, press: 0, upperLip: 0 });
+    });
+    await settle(page, "faceRig", 1.4);
+    const cav = await mouthCavity(page);
+    record("Вера: полость рта не чёрная дыра", !!cav && cav.mean >= 60 && cav.dark <= 45, cav ? `средняя ${cav.mean}, тёмных ${cav.dark}%` : "bitmap не читается");
   }
 
   const back = await selectCharacter(page, "мила", "faceRig");
