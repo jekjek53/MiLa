@@ -1,7 +1,7 @@
-# mila: как это собрано
+# mila: РєР°Рє СЌС‚Рѕ СЃРѕР±СЂР°РЅРѕ
 
 `python3 tools/build_face_rig.py tools/robot src/assets/mila`
 
-Кадров: 15 (aa, base, blink, browdown, concern, ee, fv, lidup, open, press, pucker, smile, smirk, squint, surprise). Целей: 16 — blinkL, blinkR, browDown, browInner, browUp, frown, lidUp, open, openSoft, press, pucker, smile, smirk, squint, upperLip, wide.
-Снято и потому достоверно: browDown, browInner, browUp, lidUp, press, pucker, smile, smirk, squint, upperLip, wide.
-Выведено геометрией (кадра нет): pucker, press, upperLip, wide, browDown, squint, frown.
+РљР°РґСЂРѕРІ: 15 (aa, base, blink, browdown, concern, ee, fv, lidup, open, press, pucker, smile, smirk, squint, surprise). Р¦РµР»РµР№: 16 вЂ” blinkL, blinkR, browDown, browInner, browUp, frown, lidUp, open, openSoft, press, pucker, smile, smirk, squint, upperLip, wide.
+РЎРЅСЏС‚Рѕ Рё РїРѕС‚РѕРјСѓ РґРѕСЃС‚РѕРІРµСЂРЅРѕ: blinkL, blinkR, browDown, browInner, browUp, lidUp, open, openSoft, press, pucker, smile, smirk, squint, upperLip, wide.
+Р’С‹РІРµРґРµРЅРѕ РіРµРѕРјРµС‚СЂРёРµР№ (РєР°РґСЂР° РЅРµС‚): frown.

@@ -1,7 +1,7 @@
-# face: как это собрано
+# rv2: РєР°Рє СЌС‚Рѕ СЃРѕР±СЂР°РЅРѕ
 
-`python3 tools/build_face_rig.py tools/vera src/assets/face`
+`python3 tools/build_face_rig.py tools/vera src/assets/rv2`
 
-Кадров: 14 (aa, base, blink, browdown, concern, ee, fv, lidup, press, pucker, smile, smirk, squint, surprise). Целей: 15 — blinkL, blinkR, browDown, browInner, browUp, frown, lidUp, open, press, pucker, smile, smirk, squint, upperLip, wide.
-Снято и потому достоверно: browDown, browInner, browUp, lidUp, press, pucker, smile, smirk, squint, upperLip, wide.
-Выведено геометрией (кадра нет): pucker, press, upperLip, wide, browDown, squint, frown.
+РљР°РґСЂРѕРІ: 14 (aa, base, blink, browdown, concern, ee, fv, lidup, press, pucker, smile, smirk, squint, surprise). Р¦РµР»РµР№: 15 вЂ” blinkL, blinkR, browDown, browInner, browUp, frown, lidUp, open, press, pucker, smile, smirk, squint, upperLip, wide.
+РЎРЅСЏС‚Рѕ Рё РїРѕС‚РѕРјСѓ РґРѕСЃС‚РѕРІРµСЂРЅРѕ: blinkL, blinkR, browDown, browInner, browUp, lidUp, open, press, pucker, smile, smirk, squint, upperLip, wide.
+Р’С‹РІРµРґРµРЅРѕ РіРµРѕРјРµС‚СЂРёРµР№ (РєР°РґСЂР° РЅРµС‚): frown.

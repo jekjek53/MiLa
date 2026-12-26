@@ -228,6 +228,9 @@ def build(root: Path, out: Path) -> int:
         if chan in T:
             T[chan] = calm_forehead(T[chan], 14.0 if chan.startswith("brow") else 10.0)
 
+    # каналы, собранные из фотографий (для BUILD.md): POSE_TARGETS + пары век
+    FROM_FRAMES = {POSE_TARGETS[src] for src in poses if src in POSE_TARGETS} | ({"blinkL", "blinkR"} if "blink" in poses else set())
+
     # --- производные каналы ---
     if "surprise" in poses and "browUp" in T:
         s = pose_target("surprise")
@@ -440,14 +443,15 @@ def build(root: Path, out: Path) -> int:
     }
 
     (out / "rig.json").write_text(json.dumps(rig, separators=(",", ":")))
+    # write_text без encoding на Windows пишет ANSI — markdown ломается на Linux
     (out / "BUILD.md").write_text(
         f"""# {out.name}: как это собрано
 
 `python3 tools/build_face_rig.py tools/{root.name} src/assets/{out.name}`
 
 Кадров: {len(poses)} ({', '.join(sorted(poses))}). Целей: {len(T)} — {', '.join(sorted(T))}.
-Снято и потому достоверно: {', '.join(sorted({POSE_TARGETS[s] for s in poses if s in POSE_TARGETS and s not in ('aa', 'open')})) or '—'}.
-Выведено геометрией (кадра нет): pucker, press, upperLip, wide, browDown, squint, frown.
+Снято и потому достоверно: {', '.join(sorted(FROM_FRAMES)) or '—'}.
+Выведено геометрией (кадра нет): {', '.join(sorted(set(T) - FROM_FRAMES)) or '—'}.
 """,
     )
     print(f"вершин {N}; треугольники: кожа {len(skin)}, глаза {len(tri[eyes_tri])}, рот {len(tri[mouth_tri])}")

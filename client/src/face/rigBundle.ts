@@ -55,9 +55,11 @@ export const VERA: RigBundle = {
   id: "vera",
   rig: rigVera as unknown as Rig,
   images: [baseVera, aaVera, blinkVera, eyesVera, mouthVera, teethVera],
-  pivot: [470, 830],
+  // пересобрано build_face_rig.py (коммит агента с Windows): pivot/eyeSplit
+  // из вывода сборщика — не ручные константы старого build_rig.py
+  pivot: [467, 1007],
   zoom: 1.035,
-  eyeSplit: 476,
+  eyeSplit: 477,
 };
 
 export const MILA: RigBundle = {
