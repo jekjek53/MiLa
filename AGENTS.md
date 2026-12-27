@@ -101,7 +101,11 @@
   простаивал. `audioUrl` кэширует промис (`inflight`), а не только URL, чтобы
   префетч и озвучка не дублировали запрос.
 - **Чем мерить**: `node tools/probe_mouth.mjs` — трасса `phase|m=zOpen|f=z кадра`
-  за живой озвучки; `node tools/record_rig.mjs [сек]` → webm →
+  за живой озвучки; `node tools/probe_jumps.mjs` — частота и амплитуда смены
+  кадров (ловит рванье выбора: при margin 0.25 было 5.7 смены/с и прыжки
+  ±500 кадров каждые ~150 мс; с гистерезисом p75 шага = 8);
+  `node tools/probe_perf.mjs` — FPS, `stats.miss`, размер кэша за ~13 с;
+  `node tools/record_rig.mjs [сек]` → webm →
   `measure_motion.py <video> <метка>` (нужен venv `mila-lm` с mediapipe).
   Замер рта по записи: >0.03 — **11.6 %** (было 4.4 %, эталон 40.6 % при
   сплошной речи; в записи речь ~15 с из 83, во время звука рот открыт ~60 %
@@ -347,8 +351,15 @@ npm run smoke:switch  # 13 ассертов: переключение персо
 npm run smoke:barge   # 13 ассертов: перебивание голосом, фальшивый микрофон      (~40 c)
 npm run build
 node tools/probe_mouth.mjs   # живая трасса phase|z рта при озвучке
+node tools/probe_jumps.mjs   # частота/амплитуда смены кадров (рванье выбора)
+node tools/probe_perf.mjs    # FPS, stats.miss, размер кэша
 node tools/record_rig.mjs 40 # запись рига в webm для measure_motion.py
 ```
+
+Сервер пишет в свой лог диагностическую строку
+`chat <- '<последняя user-реплика>' (history N)` на каждый `/api/chat` —
+повторяющиеся реплики в `%TEMP%\mila-server.log` означают, что клиент
+циклится на дубле STT/эхо, а не на чём-то серверном.
 
 ```bash
 python3 tools/check_rig.py src/assets/mila/rig.json  # годность целей рига
