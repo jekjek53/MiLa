@@ -95,3 +95,25 @@ export function isEchoReply(candidate: string, spoken: string, maxEcho = 0.6): b
   if (!spoken || normalize(candidate).length < 2) return false;
   return echoScore(candidate, spoken) >= maxEcho;
 }
+
+/**
+ * Тот же вопрос пришёл второй раз за короткое время — это петля
+ * (распознавание повторно отдало результат, эхо из колонок, баг фазы),
+ * а не новый ход. Страховка от повторной отправки одного и того же текста
+ * независимо от того, какой именно контур зациклился.
+ *
+ * Короткие реплики («да», «угу») не фильтруем: человек действительно может
+ * повторить одно слово, а вот «назови столицу Франции» дважды подряд за
+ * окно — почти наверняка повтор от механики, а не от него.
+ */
+export function isRepeatBurst(
+  candidate: string,
+  lastText: string,
+  lastAt: number,
+  now: number,
+  windowMs = 8000,
+): boolean {
+  const text = candidate.trim();
+  if (normalize(text).length < 2) return false; // одиночное слово человек может повторить сам
+  return text === lastText && now - lastAt < windowMs;
+}

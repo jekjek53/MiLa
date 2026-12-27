@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CHARACTERS, savedCharacter, STORAGE_KEY, type Character, type CharacterId } from "../characters";
 import type { Mood } from "../face/expressions";
 import type { FaceController } from "../face/FaceController";
-import { isBargeIn, isEchoReply } from "./bargeIn";
+import { isBargeIn, isEchoReply, isRepeatBurst } from "./bargeIn";
 import { getReply, type Turn } from "./brain";
 import { listenAlways, type AlwaysMic } from "./listen";
 import { loadSettings, saveSettings, type VoiceSettings } from "../settings";
@@ -45,6 +45,8 @@ export function useAgent() {
   const turn = useRef(0);
   const nextId = useRef(1);
   const bargeCount = useRef(0);
+  /** последний отправленный ход — вход для дедупа петли (isRepeatBurst) */
+  const lastSent = useRef({ text: "", at: 0 });
 
   const [characterId, setCharacterId] = useState<CharacterId>(first.current);
   const character = CHARACTERS[characterId];
@@ -144,6 +146,11 @@ export function useAgent() {
     async (raw: string) => {
       const text = raw.trim();
       if (!text) return;
+      // страховка от зацикливания: один и тот же вопрос дважды подряд —
+      // это повтор от механики (STT/эхо/фазы), а не новый ход
+      const now = Date.now();
+      if (isRepeatBurst(text, lastSent.current.text, lastSent.current.at, now)) return;
+      lastSent.current = { text, at: now };
       interrupt();
       const my = turn.current;
       setNotice("");

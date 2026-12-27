@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { echoScore, isBargeIn, isEchoReply, normalize, spokenPrefix } from "./bargeIn";
+import { echoScore, isBargeIn, isEchoReply, isRepeatBurst, normalize, spokenPrefix } from "./bargeIn";
 
 const SPOKEN =
   "Конечно, давай разберёмся. Сначала посмотрим, что именно там произошло с заказом.";
@@ -88,6 +88,33 @@ describe("isEchoReply — хвост озвучки, пришедший в ми�
 
   it("до первой озвучки фильтр ничего не отсекает", () => {
     expect(isEchoReply("расскажи шутку", "")).toBe(false);
+  });
+});
+
+describe("isRepeatBurst — один и тот же вопрос дважды подряд это петля", () => {
+  const t0 = 1_000_000;
+  const Q = "назови столицу франции";
+
+  it("повтор того же текста внутри окна — петля", () => {
+    expect(isRepeatBurst(Q, Q, t0, t0 + 3000)).toBe(true);
+    expect(isRepeatBurst(Q, Q, t0, t0 + 7999)).toBe(true);
+  });
+
+  it("за пределами окна человек мог спросить заново", () => {
+    expect(isRepeatBurst(Q, Q, t0, t0 + 8001)).toBe(false);
+  });
+
+  it("другой текст — новый ход, какой бы ни был источник", () => {
+    expect(isRepeatBurst("а теперь про гравитацию", Q, t0, t0 + 1000)).toBe(false);
+  });
+
+  it("одиночное слово не фильтруем — «да» можно сказать дважды", () => {
+    expect(isRepeatBurst("да", "да", t0, t0 + 1000)).toBe(false);
+    expect(isRepeatBurst("угу", "угу", t0, t0 + 1000)).toBe(false);
+  });
+
+  it("до первой отправки фильтр молчит", () => {
+    expect(isRepeatBurst(Q, "", 0, t0)).toBe(false);
   });
 });
 

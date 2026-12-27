@@ -75,7 +75,6 @@ export function listenAlways(handlers: {
   const reset = () => {
     finalText = "";
     interimText = "";
-    seenResults = 0;
     if (quietTimer) {
       clearTimeout(quietTimer);
       quietTimer = 0;
@@ -85,6 +84,11 @@ export function listenAlways(handlers: {
 
   const commit = () => {
     const text = (finalText + interimText).replace(/\s+/g, " ").trim();
+    // Все результаты сессии уже учтены: seenResults сбрасывать нельзя —
+    // постоянная сессия на каждом onresult отдаёт весь список с начала, и
+    // обнулённый счётчик отправлял бы уже сказанную фразу вторым ходом
+    // (агент отвечал на собственный повторённый вопрос в петлю).
+    seenResults = resultCount;
     reset();
     if (text) handlers.onUtterance(text);
   };
@@ -96,6 +100,9 @@ export function listenAlways(handlers: {
 
   const start = () => {
     if (stopped || paused) return;
+    // Новая сессия нумерует результаты с нуля — и счётчик начинается заново,
+    // иначе хвост старой сессии проглотит начало новой.
+    seenResults = 0;
     try {
       r.start();
     } catch {
