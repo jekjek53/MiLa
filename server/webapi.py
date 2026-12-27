@@ -324,6 +324,12 @@ def install(app: FastAPI) -> None:
         ]
         if not incoming:
             return Response(content="empty messages", status_code=400)
+        # ловим петлю на стороне сервера: повторяющиеся user-реплики в логе —
+        # значит клиент шлёт одно и то же (STT/эхо/фазы), а не новый ход
+        last_user = next(
+            (m["content"] for m in reversed(incoming) if m["role"] == "user"), ""
+        )
+        logger.info(f"chat <- {last_user[:80]!r} (history {len(incoming)})")
         verbosity = body.get("verbosity") if body.get("verbosity") in (
             "short",
             "detailed",
