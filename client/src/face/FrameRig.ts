@@ -32,7 +32,7 @@ export class FrameRig implements FaceController {
   private started = false;
   private last = 0;
   time = 0;
-  stats = { nods: 0, blinkPicks: 0 };
+  stats = { nods: 0, blinkPicks: 0, /** смена кадра отложена: картинка ещё грузилась */ miss: 0 };
   /** флаг для смоука: гасит случайный дрейф при замере позы */
   calmMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -63,6 +63,9 @@ export class FrameRig implements FaceController {
   private prev = -1;
   private fade = 1;
   private nextSelect = 0;
+  /** гистерезис дальних прыжков: кандидат должен выигрывать подряд */
+  private farCandidate = -1;
+  private farVotes = 0;
   private cache = new Map<string, HTMLImageElement>();
   private inflight = new Set<string>();
   /**
@@ -232,7 +235,10 @@ export class FrameRig implements FaceController {
       }
     }
 
-    // выбор кадра ~18 раз в секунду: чаще — метание, реже — вязнет
+    // выбор кадра ~18 раз в секунду: чаще — метание, реже — вязнет.
+    // margin 0.55, а не 0.25: замер прыжков (probe_jumps) показал 5.7 смены/с
+    // и прыжки туда-обратно на 500+ кадров каждые ~150 мс — при низком пороге
+    // два далёких кадра по очереди «выигрывают» у обоих, и лицо рвётся.
     this.nextSelect -= dt;
     if (this.nextSelect <= 0) {
       this.nextSelect = 0.055;
@@ -241,7 +247,7 @@ export class FrameRig implements FaceController {
         this.cur,
         this.zCur,
         10,
-        0.25,
+        0.55,
         this.blinkT >= 0
           ? FrameRig.BLINK_WEIGHTS
           : talking
@@ -249,7 +255,28 @@ export class FrameRig implements FaceController {
             : undefined,
       );
       if (next !== this.cur) {
-        void this.switchTo(next);
+        const far = Math.abs(next - this.cur) > 10;
+        if (!far) {
+          this.farVotes = 0;
+          void this.switchTo(next);
+        } else {
+          // Прыжок дальше окна должен быть устойчивым решением: замер
+          // (probe_jumps) показал паттерн +527 → −524 каждые ~150 мс —
+          // два далёких кадра по очереди выигрывают у обоих. Три подряд
+          // одинаковых выбора (≈165 мс) такое метание не набирает,
+          // а смена фазы или виземы — набирает.
+          if (this.farCandidate === next) this.farVotes++;
+          else {
+            this.farCandidate = next;
+            this.farVotes = 1;
+          }
+          if (this.farVotes >= 3) {
+            this.farVotes = 0;
+            void this.switchTo(next);
+          }
+        }
+      } else {
+        this.farVotes = 0;
       }
     }
     // счётчик для смоука: пока цель глаз «закрыто», выбор обязан держать
@@ -264,7 +291,10 @@ export class FrameRig implements FaceController {
 
   private async switchTo(i: number) {
     const ok = await this.ensure(i);
-    if (!ok || this.dead) return;
+    if (!ok || this.dead) {
+      if (!ok) this.stats.miss++; // кадр не сменился — мимика залипла
+      return;
+    }
     this.prev = this.cur;
     this.cur = i;
     this.fade = 0;
@@ -302,9 +332,11 @@ export class FrameRig implements FaceController {
     }
   }
 
-  /** Не держим больше 32 декодированных кадров (~130 МБ пикселей). */
+  /** Не держим больше 48 декодированных кадров (~205 МБ пикселей): при 32
+   *  выбор постоянно промахивался мимо кэша (71 загрузка за 13 с), а
+   *  switchTo ждёт картинку — мимика залипала на десятки-сотни мс. */
   private evict() {
-    while (this.cache.size > 32) {
+    while (this.cache.size > 48) {
       const oldest = this.cache.keys().next().value;
       if (oldest === undefined) return;
       const img = this.cache.get(oldest);
@@ -313,17 +345,26 @@ export class FrameRig implements FaceController {
     }
   }
 
-  /** Точечная догрузка вперёд по шкале времени: селектор не должен ждать. */
+  /**
+   * Догрузка вокруг текущего кадра: окно выбора ±10 шагает в обе стороны,
+   * поэтому грузим и назад тоже, и параллельно — прежний цикл «только
+   * вперёд, по одному, с паузой 30 мс» оставлял позади пустой кэш, и каждый
+   * шаг назад ждал сеть (мимика «тормозит»).
+   */
   private async prefetch() {
     const bank = this.bank;
     if (!bank) return;
-    const start = this.cur + 1;
-    for (let i = start; i < Math.min(bank.frames.length, start + 12); i++) {
-      if (this.dead) return;
-      if (this.cache.has(bank.frames[i].f)) continue;
-      await this.ensure(i);
-      await new Promise((r) => setTimeout(r, 30));
+    const from = Math.max(0, this.cur - 10);
+    const to = Math.min(bank.frames.length - 1, this.cur + 12);
+    let jobs: Promise<boolean>[] = [];
+    for (let i = from; i <= to; i++) {
+      jobs.push(this.ensure(i));
+      if (jobs.length >= 4) {
+        await Promise.all(jobs);
+        jobs = [];
+      }
     }
+    if (jobs.length) await Promise.all(jobs);
   }
 
   private draw() {
