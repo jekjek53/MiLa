@@ -32,7 +32,7 @@ export class FrameRig implements FaceController {
   private started = false;
   private last = 0;
   time = 0;
-  stats = { nods: 0, blinkPicks: 0, /** смена кадра отложена: картинка ещё грузилась */ miss: 0 };
+  stats = { nods: 0, blinkPicks: 0, /** смена кадра отложена: картинка ещё грузилась */ miss: 0, /** ротовых побегов за сессию */ escapes: 0 };
   /** флаг для смоука: гасит случайный дрейф при замере позы */
   calmMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -66,6 +66,9 @@ export class FrameRig implements FaceController {
   /** гистерезис дальних прыжков: кандидат должен выигрывать подряд */
   private farCandidate = -1;
   private farVotes = 0;
+  /** ротовой побег: как долго цель open не накрывается кадром и когда был прыжок */
+  private mouthLag = 0;
+  private lastFarJump = -1;
   private cache = new Map<string, HTMLImageElement>();
   private inflight = new Set<string>();
   /**
@@ -255,9 +258,34 @@ export class FrameRig implements FaceController {
             : undefined,
       );
       if (next !== this.cur) {
+        const d = this.bank.dims.length;
         const far = Math.abs(next - this.cur) > 10;
-        if (!far) {
+        // Рот не должен ждать трёх одинаковых голосов (≈165 мс): виземы
+        // меняются каждые ~80 мс, и за время голосования цель уже другая,
+        // поэтому во время речи дальние прыжки не набирались никогда. Замер
+        // (A/B на живой сцене): при стабильной цели риг выходил на кадр с
+        // open z=0.70 и держал, при чередующейся — скатывался 0.70 → 0.22 →
+        // −0.03 и залипал на закрытом рту на десятки секунд.
+        // Отсюда побег: если цель open не дотягивается ≥0.45 z дольше 110 мс,
+        // а прыгающий кадр открыт заметно лучше текущего — идём сразу, но не
+        // чаще, чем раз в 150 мс (метание +527/−524 именно этим порогом и
+        // было снято). Моргание не трогаем: там решают глаза, и побег
+        // сбивал бы статистику blinkPicks.
+        const dzOpen = this.zCur[0] - this.bank.zs[this.cur * d];
+        const openGain = this.bank.zs[next * d] - this.bank.zs[this.cur * d];
+        if (talking && this.blinkT < 0 && dzOpen > 0.45) this.mouthLag += dt;
+        else this.mouthLag = 0;
+        const escape = far
+          && this.mouthLag >= 0.11
+          && openGain > 0.2
+          && this.time - this.lastFarJump > 0.15;
+        if (!far || escape) {
           this.farVotes = 0;
+          this.mouthLag = 0;
+          if (far) {
+            this.lastFarJump = this.time;
+            this.stats.escapes++;
+          }
           void this.switchTo(next);
         } else {
           // Прыжок дальше окна должен быть устойчивым решением: замер
@@ -324,6 +352,14 @@ export class FrameRig implements FaceController {
       });
       img.src = `${this.base}/${name}`;
       if (!(await loaded)) return false;
+      // decode() до зачисления в кэш: иначе первый drawImage декодирует кадр
+      // прямо в кадре анимации — это и есть видимое «рот опоздал на полслова».
+      // Но ждём не больше 8 мс: моргание живёт ~40 мс, и полное ожидание
+      // декодирования сдвигало смену кадра за окно, из-за чего статистика
+      // blinkPicks промахивалась (smoke «моргание выбирает кадр закрытых
+      // глаз» падал). Декодирование продолжается в фоне.
+      const decoded = img.decode().catch(() => undefined);
+      await Promise.race([decoded, new Promise((r) => setTimeout(r, 8))]);
       this.cache.set(name, img);
       this.evict();
       return true;
@@ -332,11 +368,11 @@ export class FrameRig implements FaceController {
     }
   }
 
-  /** Не держим больше 48 декодированных кадров (~205 МБ пикселей): при 32
+  /** Не держим больше 64 декодированных кадров (~274 МБ пикселей): при 32
    *  выбор постоянно промахивался мимо кэша (71 загрузка за 13 с), а
    *  switchTo ждёт картинку — мимика залипала на десятки-сотни мс. */
   private evict() {
-    while (this.cache.size > 48) {
+    while (this.cache.size > 64) {
       const oldest = this.cache.keys().next().value;
       if (oldest === undefined) return;
       const img = this.cache.get(oldest);
@@ -354,8 +390,8 @@ export class FrameRig implements FaceController {
   private async prefetch() {
     const bank = this.bank;
     if (!bank) return;
-    const from = Math.max(0, this.cur - 10);
-    const to = Math.min(bank.frames.length - 1, this.cur + 12);
+    const from = Math.max(0, this.cur - 14);
+    const to = Math.min(bank.frames.length - 1, this.cur + 16);
     let jobs: Promise<boolean>[] = [];
     for (let i = from; i <= to; i++) {
       jobs.push(this.ensure(i));
