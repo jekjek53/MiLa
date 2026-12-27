@@ -80,6 +80,7 @@ export class Speaker {
   private keep: SpeechSynthesisUtterance | null = null;
   private ext: HTMLAudioElement | null = null; // внешний TTS (Supertonic/Яндекс/…)
   private urls = new Map<string, string>(); // кэш синтезированных фраз
+  private inflight = new Map<string, Promise<string>>(); // незавершённые запросы
   private spoken = { full: "", start: [] as number[], abs: 0 };
 
   stop() {
@@ -119,6 +120,15 @@ export class Speaker {
     this.stop();
     const id = this.run;
     this.spoken = { ...offsets(segments), abs: 0 };
+    // Префетч всех сегментов по порядку: Supertonic обрабатывает запросы
+    // последовательно (~2.4 с), поэтому сегмент 0 обязан уйти первым — иначе
+    // он ждёт в очереди за остальными и рот простаивает. Ошибки гасятся здесь,
+    // в oneExternal тот же промис придёт из кэша.
+    if (voiced && ttsProvider !== "browser") {
+      void Promise.all(
+        segments.map((s) => this.audioUrl(s.text, ttsProvider).catch(() => null)),
+      );
+    }
     for (let i = 0; i < segments.length; i++) {
       if (id !== this.run) return false;
       h.onSegment(i, segments[i]);
@@ -135,27 +145,38 @@ export class Speaker {
     return true;
   }
 
-  /** Аудио с нашего бота (/api/tts); кэшируется по тексту. */
+  /** Аудио с нашего бота (/api/tts); кэшируется по тексту, повторный запрос
+   *  во время генерации ждёт тот же промис, а не дублирует его. */
   private async audioUrl(text: string, provider: TtsProvider): Promise<string> {
     const key = `${provider}\u0000${text}`;
     const cached = this.urls.get(key);
     if (cached) return cached;
-    const res = await fetch(`${API_BASE}/api/tts`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text, provider }),
-    });
-    if (!res.ok) throw new Error(`TTS HTTP ${res.status}`);
-    const url = URL.createObjectURL(await res.blob());
-    if (this.urls.size >= 80) {
-      const oldest = this.urls.keys().next().value;
-      if (oldest !== undefined) {
-        URL.revokeObjectURL(this.urls.get(oldest)!);
-        this.urls.delete(oldest);
+    const pending = this.inflight.get(key);
+    if (pending) return pending;
+    const job = (async () => {
+      const res = await fetch(`${API_BASE}/api/tts`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text, provider }),
+      });
+      if (!res.ok) throw new Error(`TTS HTTP ${res.status}`);
+      const url = URL.createObjectURL(await res.blob());
+      if (this.urls.size >= 80) {
+        const oldest = this.urls.keys().next().value;
+        if (oldest !== undefined) {
+          URL.revokeObjectURL(this.urls.get(oldest)!);
+          this.urls.delete(oldest);
+        }
       }
+      this.urls.set(key, url);
+      return url;
+    })();
+    this.inflight.set(key, job);
+    try {
+      return await job;
+    } finally {
+      this.inflight.delete(key);
     }
-    this.urls.set(key, url);
-    return url;
   }
 
   /**
