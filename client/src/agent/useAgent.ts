@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CHARACTERS, savedCharacter, STORAGE_KEY, type Character, type CharacterId } from "../characters";
 import type { Mood } from "../face/expressions";
 import type { FaceController } from "../face/FaceController";
-import { isBargeIn } from "./bargeIn";
+import { isBargeIn, isEchoReply } from "./bargeIn";
 import { getReply, type Turn } from "./brain";
 import { listenAlways, type AlwaysMic } from "./listen";
 import { loadSettings, saveSettings, type VoiceSettings } from "../settings";
@@ -233,8 +233,11 @@ export function useAgent() {
           if (!text) return;
           // Пока агент говорит, реплика проходит только через фильтр
           // перебивания: собственное эхо из колонок разговором не считается.
+          // Фаза кончается раньше, чем распознавание финализирует фразу
+          // (1,3 с тишины), поэтому хвост озвучки приходит уже в idle —
+          // без этой же проверки агент отвечал бы сам себе в петле.
           if (speaking) void bargeInRef.current?.(text);
-          else void sendRef.current(text);
+          else if (!isEchoReply(text, speaker.current.spokenSoFar)) void sendRef.current(text);
         },
         onError: (message) => {
           setNotice(message);

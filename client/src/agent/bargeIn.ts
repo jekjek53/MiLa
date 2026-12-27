@@ -81,3 +81,17 @@ export function spokenPrefix(segments: string[], segment: number, chars: number)
   const current = segments[Math.max(0, segment)] ?? "";
   return `${done} ${current.slice(0, Math.max(0, chars))}`.trim();
 }
+
+/**
+ * Распознавание финализирует фразу через 1,3 с тишины (`listen.ts`), а фаза
+ * `speaking` кончается вместе с озвучкой — поэтому последние слова самого
+ * агента приходят в микрофон уже в ветке idle и ушли бы как ход пользователя:
+ * агент отвечал бы сам себе и заводил петлю. Эхо узнаём так же, как при
+ * перебивании: доля слов кандида, взятых из хвоста произнесённого.
+ *
+ * Одиночное слово эхом не считаем — «привет» может повторить и человек.
+ */
+export function isEchoReply(candidate: string, spoken: string, maxEcho = 0.6): boolean {
+  if (!spoken || normalize(candidate).length < 2) return false;
+  return echoScore(candidate, spoken) >= maxEcho;
+}

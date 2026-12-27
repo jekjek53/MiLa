@@ -75,9 +75,16 @@ async function main() {
   await ask(page);
   const spoke = await waitPhase(page, "speaking");
   record("агент начал отвечать", spoke, `фаза ${await phase(page)}`);
-  await page.waitForTimeout(2600);
+  // Скорость озвучки непостоянна (зависит от нагрузки на машину), поэтому
+  // ждём накопления текста, а не фиксированные секунды: порог проверки — 10
+  // знаков, на медленном старте 2,6 с давали 7–10 и проверка падала ложно.
+  let spoken = "";
+  const spokenDeadline = Date.now() + 8000;
+  while (spoken.length <= 10 && Date.now() < spokenDeadline) {
+    await page.waitForTimeout(300);
+    spoken = await page.evaluate(() => window.faceAgent.spoken());
+  }
   record("микрофон слушает во время речи", await listening(page));
-  const spoken = await page.evaluate(() => window.faceAgent.spoken());
   record("агент считает произнесённое (нужно для эха)", spoken.length > 10, `${spoken.length} зн.: "${spoken}"`);
 
   // --- эхо из колонок речь не обрывает ---

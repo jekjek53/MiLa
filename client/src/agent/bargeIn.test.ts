@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { echoScore, isBargeIn, normalize, spokenPrefix } from "./bargeIn";
+import { echoScore, isBargeIn, isEchoReply, normalize, spokenPrefix } from "./bargeIn";
 
 const SPOKEN =
   "Конечно, давай разберёмся. Сначала посмотрим, что именно там произошло с заказом.";
@@ -66,6 +66,28 @@ describe("isBargeIn — решение прервать речь", () => {
 
   it("повтор чужих слов намеренно не прерывает — это плата за эхо-фильтр", () => {
     expect(isBargeIn("что именно там произошло", SPOKEN)).toBe(false);
+  });
+});
+
+describe("isEchoReply — хвост озвучки, пришедший в микрофон уже в idle", () => {
+  const TAIL =
+    "Напишите мне или поговорите со мной голосом, я на связи весь день.";
+
+  it("хвост собственной реплики не должен становиться ходом", () => {
+    expect(isEchoReply("поговорите со мной голосом я на связи", TAIL)).toBe(true);
+  });
+
+  it("новая тема пользователя проходит", () => {
+    expect(isEchoReply("расскажи про погоду завтра", TAIL)).toBe(false);
+  });
+
+  it("одиночное слово не считается эхом, даже если оно в реплике", () => {
+    expect(isEchoReply("голосом", TAIL)).toBe(false);
+    expect(isEchoReply("привет", "Привет! Рад вас слышать.")).toBe(false);
+  });
+
+  it("до первой озвучки фильтр ничего не отсекает", () => {
+    expect(isEchoReply("расскажи шутку", "")).toBe(false);
   });
 });
 
