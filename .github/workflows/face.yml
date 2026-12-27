@@ -1,0 +1,69 @@
+name: face smoke
+
+# Поведенческий контур лица. Здесь ловится то, что не видно в диффе: риг
+# поднялся, кадр выбирается по фазе, визема доходит до рта, моргание не
+# промахивается, WebGL Веры рисуется, перебивание работает.
+#
+# Отдельным job'ом, а не вместе с `ci.yml`: смоуки тянут dev-сервер и браузер,
+# живут 1–2 минуты и честно падают, когда не хватает памяти (проверено на
+# локальной машине с забитым /tmp). В общем job'е это выглядело бы как
+# «сломаны юниты».
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "client/src/**"
+      - "client/public/bank/**"
+      - "client/tools/**"
+      - ".github/workflows/face.yml"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: face-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: смоук · Мила / Вера / перебивание
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # tmpdir, в который смоуки пишут скриншоты (smoke-lib пишет в
+      # os.tmpdir()/mila-smoke-XXXX): так их можно отдать артефактом, не
+      # выковыривая путь из лога. Значение литералом: контекст runner в
+      # jobs.<id>.env недоступен (это и поймал actionlint).
+      TMPDIR: /tmp/mila-ci
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      # smoke-lib.mjs сначала пробует связанный браузер Playwright и только
+      # потом системный Chrome — берём связанный, он воспроизводим
+      - run: npx playwright install --with-deps chromium
+      - run: mkdir -p "$TMPDIR"
+      - name: смоук лица (19 ассертов)
+        run: npm run smoke
+      - name: переключение персонажей (13 ассертов)
+        run: npm run smoke:switch
+      - name: перебивание голосом (13 ассертов)
+        run: npm run smoke:barge
+      - name: скриншоты и логи
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-shots
+          path: /tmp/mila-ci
+          if-no-files-found: warn
+          retention-days: 7

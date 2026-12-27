@@ -1,0 +1,168 @@
+name: nightly · метрики лица
+
+# Ночной контур: превращает «живость» в число, за которым можно следить.
+#
+# Это ответ на конкретную историю проекта: промёт рта сравнивали числами,
+# которые нельзя было воспроизвести («11.6 % против эталонных 40.6 %» — файла
+# measure_motion.py в репозитории не было), а залипание закрытого рта во время
+# речи обнаружилось только потому, что пользователь посмотрел на экран. Пусть
+# разница «эталон / риг» считается сама и ложится в артефакт.
+
+on:
+  schedule:
+    - cron: "30 3 * * *"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: сколько секунд синтетической речи снимать с рига
+        required: false
+        default: "20"
+
+permissions:
+  contents: read
+
+jobs:
+  bank:
+    name: банк кадров — что в нём есть
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: зависимости инструментов лица
+        # тот же набор, что у tools/bank_build.py и tools/measure_motion.py
+        run: pip install --disable-pip-version-check numpy scipy opencv-python-headless mediapipe
+      - name: замер банка
+        run: |
+          {
+            echo '## Банк кадров: размах метрик'
+            echo '```'
+            python client/tools/measure_motion.py --bank client/public/bank/mila/bank.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          python client/tools/measure_motion.py --bank client/public/bank/mila/bank.json \
+            > bank-metrics.txt
+
+      - name: проверка честности метрик (пересъёмка кадров)
+        # bank.json считает метрики на машине, где банк собирался; сверяем с
+        # тем, что MediaPipe видит в самих .webp сейчас
+        run: |
+          python - <<'PY' >> bank-metrics.txt
+          import json, sys
+          from pathlib import Path
+          sys.path.insert(0, "client/tools")
+          from measure_motion import detect, landmarker
+          from bank_build import imread_b
+          dir_ = Path("client/public/bank/mila")
+          bank = json.loads((dir_ / "bank.json").read_text(encoding="utf-8"))
+          m = landmarker()
+          worst = 0.0
+          rows = []
+          for f in bank["frames"][::37]:
+              p = detect(m, imread_b(dir_ / f["f"]))
+              if p is None:
+                  rows.append(f"{f['f']}: лицо не найдено")
+                  continue
+              from bank_build import metrics
+              d = abs(metrics(p)["open"] - f["v"][0])
+              worst = max(worst, d)
+              if d > 0.02:
+                  rows.append(f"{f['f']}: open банк {f['v'][0]:.3f} против замера {metrics(p)['open']:.3f}")
+          print("\nпересъёмка: худший расход по open", round(worst, 3))
+          print("\n".join(rows) if rows else "расход в пределах шума детектора")
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bank-metrics
+          path: bank-metrics.txt
+          retention-days: 30
+
+  motion:
+    name: риг — чего он достигает на экране
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --disable-pip-version-check numpy scipy opencv-python-headless mediapipe
+      - name: сборка клиента
+        working-directory: client
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: синтетическая речь с канваса → те же метрики
+        working-directory: client
+        env:
+          SMOKE_URL: http://127.0.0.1:5199
+        run: |
+          npx vite --port 5199 --strictPort --host 127.0.0.1 > ../vite.log 2>&1 &
+          timeout 90 bash -c 'until curl -sf http://127.0.0.1:5199 >/dev/null; do sleep 1; done'
+          node tools/capture_rig.mjs "${{ github.event.inputs.seconds || 20 }}" ../rig-frames
+          {
+            echo '## Риг во время речи'
+            echo '```'
+            python tools/measure_motion.py ../rig-frames "риг: состояния речи"
+            echo '```'
+            echo 'Сравнение: у банка p05..p95 по open = 0.139, максимум 0.186.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          python tools/measure_motion.py ../rig-frames "риг: состояния речи" > ../rig-metrics.txt
+          tail -40 ../vite.log > ../vite-tail.log || true
+      - name: бандл собирается и банк на месте
+        working-directory: client
+        run: |
+          npm run build
+          test -f dist/index.html
+          n=$(find dist/bank/mila -maxdepth 1 -type f | wc -l)
+          echo "dist/bank/mila: $n файлов"
+          # 963 кадра + bank.json: лицо Милы больше не инлайнится в html, и
+          # если кто-то снова выкинет каталог из сборки — это видно сразу
+          [ "$n" -ge 960 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rig-metrics
+          path: |
+            rig-metrics.txt
+            vite-tail.log
+          retention-days: 30
+          if-no-files-found: warn
+
+  reproducible:
+    name: текстуры Веры воспроизводимы
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --disable-pip-version-check numpy scipy opencv-python-headless mediapipe
+      - name: пересобрать и сравнить с коммитом
+        # continue-on-error: байтовая идентичность зависит от версий cv2 и
+        # MediaPipe, которых в uv.lock нет. Падать из-за этого нечестно, но
+        # молча расход grows — тоже плохо: видно будет в summary.
+        continue-on-error: true
+        run: |
+          python client/tools/build_face_rig.py client/tools/vera /tmp/vera
+          {
+            echo '## Билдер против закоммиченных текстур'
+            echo '```'
+            for f in rig.json aa.jpg lut.jpg mouth.jpg teeth.png; do
+              if cmp -s "client/src/assets/face/$f" "/tmp/vera/$f"; then
+                echo "OK    $f"
+              else
+                echo "РАЗЛИЧАЕТСЯ $f"
+              fi
+            done
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
