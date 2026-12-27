@@ -23,6 +23,8 @@ type AgentDebug = {
   interrupts: () => number;
   /** Что агент успел произнести — вход для фильтра эха. */
   spoken: () => string;
+  /** Весь текст текущей (или только что оконченной) реплики — эталон эха. */
+  echo: () => string;
 };
 export type Message =
   | { id: number; role: "user"; text: string }
@@ -107,6 +109,7 @@ export function useAgent() {
       heard: (text: string) => bargeInRef.current?.(text) === true,
       interrupts: () => bargeCount.current,
       spoken: () => speaker.current.spokenSoFar,
+      echo: () => speaker.current.echoText,
     };
     return () => {
       w.faceAgent = undefined;
@@ -201,7 +204,10 @@ export function useAgent() {
   const tryBargeIn = useCallback((text: string): boolean => {
     const heard = text.trim();
     if (!heard || phaseRef.current !== "speaking" || !settingsRef.current.bargeIn) return false;
-    if (!isBargeIn(heard, speaker.current.spokenSoFar)) return false;
+    // Эталон — весь текст реплики, а не только «сколько уже сказано»: на
+    // браузерных голосах оценка отстаёт от звука, и без эталона агент
+    // перебивал сам себя.
+    if (!isBargeIn(heard, speaker.current.spokenSoFar, { reply: speaker.current.echoText })) return false;
     bargeCount.current += 1;
     // Следующие слова этого же вдоха не перезапускают ход: без этой строки
     // interim-обновления (каждые ~200 мс) обрывали бы запрос друг друга.
@@ -244,7 +250,9 @@ export function useAgent() {
           // (1,3 с тишины), поэтому хвост озвучки приходит уже в idle —
           // без этой же проверки агент отвечал бы сам себе в петле.
           if (speaking) void bargeInRef.current?.(text);
-          else if (!isEchoReply(text, speaker.current.spokenSoFar)) void sendRef.current(text);
+          else if (!isEchoReply(text, speaker.current.spokenSoFar, { reply: speaker.current.echoText })) {
+            void sendRef.current(text);
+          }
         },
         onError: (message) => {
           setNotice(message);

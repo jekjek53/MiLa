@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { echoScore, isBargeIn, isEchoReply, isRepeatBurst, normalize, spokenPrefix } from "./bargeIn";
+import {
+  echoScore,
+  isBargeIn,
+  isEchoReply,
+  isRepeatBurst,
+  isVerbatimRun,
+  normalize,
+  spokenPrefix,
+} from "./bargeIn";
 
 const SPOKEN =
   "Конечно, давай разберёмся. Сначала посмотрим, что именно там произошло с заказом.";
@@ -66,6 +74,56 @@ describe("isBargeIn — решение прервать речь", () => {
 
   it("повтор чужих слов намеренно не прерывает — это плата за эхо-фильтр", () => {
     expect(isBargeIn("что именно там произошло", SPOKEN)).toBe(false);
+  });
+});
+
+describe("isVerbatimRun — эхо, которое ещё не отмечено как произнесённое", () => {
+  const REPLY =
+    "Привет! Это Мила. Спрашивай что угодно — про погоду, про файлы, про жизнь.";
+
+  it("узнаёт кусок реплики, идущий подряд", () => {
+    expect(isVerbatimRun("это мила спрашивай что угодно", REPLY)).toBe(true);
+    expect(isVerbatimRun("про погоду про файлы", REPLY)).toBe(true);
+  });
+
+  it("прощает одно проглоченное распознаванием слово", () => {
+    expect(isVerbatimRun("спрашивай что про погоду", REPLY)).toBe(true);
+  });
+
+  it("реплика человека подстрокой её ответа не бывает", () => {
+    expect(isVerbatimRun("выключи свет на кухне", REPLY)).toBe(false);
+    expect(isVerbatimRun("постой я хотел спросить про другое", REPLY)).toBe(false);
+  });
+
+  it("двум словам пропуск не разрешается: случайное совпадение не эхо", () => {
+    expect(isVerbatimRun("вопрос погода", REPLY)).toBe(false);
+    expect(isVerbatimRun("про жизнь", REPLY)).toBe(true);
+  });
+});
+
+describe("самопрерывание: регрессия на Edge/Edgle без boundary-событий", () => {
+  // Ровно этот случай ломал разговор: голос из колонок опаздывает за
+  // таймлайном, spokenSoFar отстаёт, и последние 14 слов не содержат того,
+  // что микрофон уже слышит. Без reply-эталона это «перебивание».
+  const REPLY = "Конечно, давай разберёмся. Сначала посмотрим, что именно там произошло с заказом.";
+  const LAGGED = "Конечно, давай"; // таймлайн сильно отстаёт от голоса
+
+  it("перебивание не срабатывает на собственную фразу", () => {
+    expect(isBargeIn("сначала посмотрим что именно там", LAGGED)).toBe(true); // старое поведение
+    expect(isBargeIn("сначала посмотрим что именно там", LAGGED, { reply: REPLY })).toBe(false);
+  });
+
+  it("команду «стоп» эхо-фильтр не глушит", () => {
+    expect(isBargeIn("стоп", LAGGED, { reply: REPLY })).toBe(true);
+  });
+
+  it("настоящая реплика проходит и с эталоном", () => {
+    expect(isBargeIn("постой, у меня другой вопрос", LAGGED, { reply: REPLY })).toBe(true);
+  });
+
+  it("хвост озвучки, пришедший уже в idle, не уходит как ход пользователя", () => {
+    expect(isEchoReply("что именно там произошло с заказом", LAGGED)).toBe(false); // старое поведение
+    expect(isEchoReply("что именно там произошло с заказом", LAGGED, { reply: REPLY })).toBe(true);
   });
 });
 

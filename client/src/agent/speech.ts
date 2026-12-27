@@ -67,6 +67,42 @@ function offsets(segments: Segment[]): { full: string; start: number[] } {
   return { full, start };
 }
 
+/**
+ * Фраза на очереди speechSynthesis. «Натуральные» голоса в Edge/Chromium
+ * говорят длинную очередь сnetwork-паузами и обрывают её примерно на 15 с, а
+ * за одно молчание между частями микрофон успевает поймать тишину. Режем по
+ * границам предложений, до ~160 символов.
+ */
+export function chunkText(text: string, max = 160): { start: number; text: string }[] {
+  const sentences = [...text.matchAll(/[^.!?…]+[.!?…]\s*|[^.!?…]+$/g)].map((m) => m[0]);
+  const parts: { start: number; text: string }[] = [];
+  let at = 0;
+  for (const sent of sentences) {
+    const start = text.indexOf(sent, at);
+    at = start + sent.length;
+    if (sent.length <= max) {
+      parts.push({ start, text: sent });
+      continue;
+    }
+    // внутри одного длинного предложения режем по запятым/пробелам
+    let rest = sent;
+    let shift = start;
+    while (rest.length > max) {
+      const cut = Math.max(
+        rest.lastIndexOf(",", max),
+        rest.lastIndexOf(" ", max),
+        rest.lastIndexOf("-", max),
+      );
+      const k = cut > 40 ? cut + 1 : max;
+      parts.push({ start: shift, text: rest.slice(0, k) });
+      shift += k;
+      rest = rest.slice(k);
+    }
+    if (rest.trim()) parts.push({ start: shift, text: rest });
+  }
+  return parts.filter((p) => p.text.trim());
+}
+
 export type SpeakHandlers = {
   onSegment: (index: number, segment: Segment) => void;
   onMouth: (shape: MouthShape | null) => void;
@@ -82,9 +118,24 @@ export class Speaker {
   private urls = new Map<string, string>(); // кэш синтезированных фраз
   private inflight = new Map<string, Promise<string>>(); // незавершённые запросы
   private spoken = { full: "", start: [] as number[], abs: 0 };
+  private running = false;
+  private endedAt = 0;
+
+  /**
+   * Эталон для фильтра эха: весь текст текущей реплики (или той, что кончилась
+   * <5 с назад — хвост приходит в микрофон с запаздыванием). `spokenSoFar` для
+   * этого не годится: это оценка по таймлайну, и на браузерных голосах без
+   * boundary-событий она отстаёт от звука на несколько слов.
+   */
+  get echoText(): string {
+    if (!this.spoken.full) return "";
+    return this.running || performance.now() - this.endedAt < 5000 ? this.spoken.full : "";
+  }
 
   stop() {
     this.run++;
+    this.running = false;
+    this.endedAt = performance.now();
     if (this.ext) {
       const audio = this.ext;
       this.ext = null;
@@ -119,6 +170,7 @@ export class Speaker {
   ) {
     this.stop();
     const id = this.run;
+    this.running = true;
     this.spoken = { ...offsets(segments), abs: 0 };
     // Префетч всех сегментов по порядку: Supertonic обрабатывает запросы
     // последовательно (~2.4 с), поэтому сегмент 0 обязан уйти первым — иначе
@@ -129,20 +181,27 @@ export class Speaker {
         segments.map((s) => this.audioUrl(s.text, ttsProvider).catch(() => null)),
       );
     }
+    const finish = (ok: boolean) => {
+      if (this.running && id === this.run) {
+        this.running = false;
+        this.endedAt = performance.now();
+      }
+      return ok;
+    };
     for (let i = 0; i < segments.length; i++) {
-      if (id !== this.run) return false;
+      if (id !== this.run) return finish(false);
       h.onSegment(i, segments[i]);
       const external = voiced && ttsProvider !== "browser";
       let ok = false;
       if (external) ok = await this.oneExternal(segments[i].text, ttsProvider, i, id, h);
       if (!ok) {
-        if (id !== this.run) return false;
+        if (id !== this.run) return finish(false);
         await this.one(segments[i].text, i, id, voiced, h, voiceProfile);
       }
     }
-    if (id !== this.run) return false;
+    if (id !== this.run) return finish(false);
     h.onMouth(null);
-    return true;
+    return finish(true);
   }
 
   /** Аудио с нашего бота (/api/tts); кэшируется по тексту, повторный запрос
@@ -253,9 +312,27 @@ export class Speaker {
       let startAt = 0;
       let f = 0;
       let spoken = -1;
+      let timers = 0;
+
+      const done = () => {
+        if (timers) {
+          clearInterval(timers);
+          timers = 0;
+        }
+        clearTimeout(watchdog);
+        resolve();
+      };
+
+      const rearm = () => {
+        // голос ещё не начался, но очередь занята: ждём дольше, не глушим фразу
+        setTimeout(() => {
+          if (id !== this.run || started || ended) return;
+          if (!speechSynthesis.speaking && !speechSynthesis.pending) own = true;
+        }, 6000);
+      };
 
       const tick = () => {
-        if (id !== this.run) return resolve();
+        if (id !== this.run) return done();
         const now = performance.now();
         const dt = now - last;
         last = now;
@@ -264,7 +341,7 @@ export class Speaker {
           this.mark(seg, text.length);
           h.onWord(seg, text.length);
           h.onMouth(REST);
-          return resolve();
+          return done();
         }
         while (f < frames.length - 1 && frames[f + 1].at <= pos + 45) f++;
         h.onMouth(started || own ? (pos > total ? REST : frames[f].shape) : REST);
@@ -279,38 +356,75 @@ export class Speaker {
         setTimeout(tick, 16);
       };
 
+      // Watchdog: фразу могли не озвучить вовсе. Раньше было таймаутом на 1.8 с,
+      // и на сетевых голосах Edge (старт дольше) это означало «молчим фразу»:
+      // очередь снималась, пока голос ещё не начался. Теперь смотрим на
+      // состояние speechSynthesis — пока `speaking` или `pending`, озвучка жива.
+      const watchdog = setTimeout(() => {
+        if (id !== this.run || started || ended) return;
+        // раньше тут было 1800 мс вслепую: на сетевых голосах Edge старт очереди
+        // занимает больше времени, и watchdog снимал фразу, которая ещё не
+        // успела зазвучать — выглядело как «не дочитала».
+        if (speechSynthesis.speaking || speechSynthesis.pending) rearm();
+        else own = true;
+      }, 2500);
+
       if (voice) {
-        const u = new SpeechSynthesisUtterance(text);
-        this.keep = u; // иначе Chrome может собрать объект до события end
-        u.voice = voice;
-        u.lang = voice.lang;
-        u.rate = voiceProfile.rate;
-        u.pitch = voiceProfile.pitch;
-        u.onstart = () => {
-          started = true;
-          startAt = performance.now();
-        };
-        u.onboundary = (e) => {
-          const target = frames[Math.min(e.charIndex, frames.length - 1)];
-          if (!target) return;
-          pos = target.at;
-          f = e.charIndex;
-        };
-        u.onend = () => {
-          if (own) return; // голос не запустился, фраза идёт без звука
-          if (startAt && total > 600) this.pace = Math.min(1.7, Math.max(0.6, (performance.now() - startAt) / total));
-          ended = true;
-        };
-        u.onerror = () => {
-          own = true;
-        };
-        speechSynthesis.speak(u);
-        setTimeout(() => {
-          if (!started && !ended && id === this.run) {
+        const parts = chunkText(text);
+        let idx = 0;
+        const speakPart = () => {
+          if (id !== this.run || idx >= parts.length) return;
+          const part = parts[idx];
+          const u = new SpeechSynthesisUtterance(part.text);
+          this.keep = u; // иначе Chrome может собрать объект до события end
+          u.voice = voice;
+          u.lang = voice.lang;
+          u.rate = voiceProfile.rate;
+          u.pitch = voiceProfile.pitch;
+          u.onstart = () => {
+            started = true;
+            if (!startAt) startAt = performance.now();
+          };
+          u.onboundary = (e) => {
+            const char = part.start + e.charIndex;
+            const target = frames[Math.min(char, frames.length - 1)];
+            if (!target) return;
+            pos = target.at;
+            f = char;
+            // мост между таймлайном и реальным голосом: темп уточняется на каждом
+            // событии, а не один раз в конце фразы — иначе рот едет вразнобой
+            const elapsed = startAt ? performance.now() - startAt : 0;
+            if (target.at > 300 && elapsed > 0) {
+              const k = Math.min(2, Math.max(0.5, elapsed / target.at));
+              this.pace = this.pace * 0.6 + k * 0.4;
+            }
+          };
+          u.onend = () => {
+            if (startAt && total > 600 && idx === parts.length - 1) {
+              this.pace = Math.min(1.7, Math.max(0.6, (performance.now() - startAt) / total));
+            }
+            idx++;
+            if (idx < parts.length) speakPart();
+            else ended = true;
+          };
+          u.onerror = () => {
             own = true;
-            if (this.keep === u) speechSynthesis.cancel();
+          };
+          speechSynthesis.speak(u);
+        };
+        speakPart();
+        // Chrome ставит очередь на паузу, если вкладка ушла в фон (а в Edgle их
+        // AI-панель уводит). Без resume фраза «не дочитывается» до конца.
+        timers = window.setInterval(() => {
+          if (id !== this.run) return;
+          if (speechSynthesis.paused) speechSynthesis.resume();
+          // очередь могла молча опустеть, так и не начав звучать: пробуем
+          // ещё раз, иначе фраза прошла бы молча («не дочитывает»)
+          if (!started && !ended && !own && this.keep
+              && !speechSynthesis.speaking && !speechSynthesis.pending) {
+            speechSynthesis.speak(this.keep);
           }
-        }, 1800);
+        }, 3000);
       }
       tick();
     });

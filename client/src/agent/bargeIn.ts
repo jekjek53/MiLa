@@ -52,11 +52,59 @@ export function echoScore(candidate: string, spoken: string, tail = 14): number 
   return hit / words.length;
 }
 
+/**
+ * Кандидат — кусок произносимого текста, идущий подряд. Тот же смысл, что у
+ * echoScore, но без зависимости от того, *сколько* агент уже сказала.
+ *
+ * Эхо из колонок опаздывает за голосом на пару слов, а `spokenSoFar` — это
+ * оценка по таймлайну, а не реальная позиция голоса: в Edge/Edgle на
+ * «натуральных» голосах boundary-событий нет вовсе, и оценка отстаёт. Тогда
+ * окно последних 14 слов мимо промахивается, и собственная речь агента
+ * выглядит перебиванием: она обрывает себя и генерирует новый ответ.
+ *
+ * Против этого работает другое свойство — эхо обязано быть подстрокой того,
+ * что агент говорит, а реплика человека подстрокой не бывает. Сравнение идёт
+ * по скользящему окну: порядок слов должен совпадать, проглотить распознавание
+ * может одно-два слова.
+ */
+export function isVerbatimRun(candidate: string, text: string, minShare = 0.8): boolean {
+  const cw = normalize(candidate);
+  const tw = normalize(text);
+  if (cw.length < 2 || tw.length < cw.length) return false;
+  // одно-два слова совпадают со случайной фразой слишком легко: для них —
+  // только точное позиционное совпадение, без права на пропуск
+  const skip = cw.length >= 3 ? 2 : 0;
+  for (let s = 0; s < tw.length; s++) {
+    let hit = 0;
+    let i = 0;
+    let t = s;
+    let gaps = 0;
+    while (i < cw.length && t < tw.length) {
+      if (tw[t] === cw[i]) {
+        hit++;
+        i++;
+        t++;
+        continue;
+      }
+      if (gaps < skip) {
+        gaps++; // распознавание проглотило слово оригинала
+        t++;
+        continue;
+      }
+      break;
+    }
+    if (hit / cw.length >= minShare) return true;
+  }
+  return false;
+}
+
 export type BargeOptions = {
   /** сколько слов нужно, чтобы вообще считать это репликой */
   minWords?: number;
   /** доля совпадения с озвучкой, выше которой это эхо */
   maxEcho?: number;
+  /** весь текст текущей реплики: эхо узнаём и когда оценка spoken отстала */
+  reply?: string;
 };
 
 /**
@@ -72,6 +120,7 @@ export function isBargeIn(candidate: string, spoken: string, options: BargeOptio
   const words = normalize(candidate);
   if (!words.length) return false;
   if (words.length === 1) return STOP_WORDS.has(words[0]);
+  if (options.reply && isVerbatimRun(candidate, options.reply)) return false;
   return words.length >= minWords && echoScore(candidate, spoken) < maxEcho;
 }
 
@@ -91,8 +140,16 @@ export function spokenPrefix(segments: string[], segment: number, chars: number)
  *
  * Одиночное слово эхом не считаем — «привет» может повторить и человек.
  */
-export function isEchoReply(candidate: string, spoken: string, maxEcho = 0.6): boolean {
-  if (!spoken || normalize(candidate).length < 2) return false;
+export function isEchoReply(
+  candidate: string,
+  spoken: string,
+  options: number | { maxEcho?: number; reply?: string } = {},
+): boolean {
+  const o = typeof options === "number" ? { maxEcho: options } : options;
+  const maxEcho = o.maxEcho ?? 0.6;
+  if (normalize(candidate).length < 2) return false; // одиночное слово — человек
+  if (o.reply && isVerbatimRun(candidate, o.reply)) return true;
+  if (!spoken) return false;
   return echoScore(candidate, spoken) >= maxEcho;
 }
 
