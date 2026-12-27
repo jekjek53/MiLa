@@ -35,22 +35,23 @@ async function main() {
   const { browser, page, errors } = await openPage(server.url);
 
   const milaReady = await waitForRig(page, "faceRig");
-  const milaBundle = await page.evaluate(() => window.faceRig?.bundle?.id ?? null);
-  record("Мила: риг стартовый", milaReady && milaBundle === "mila", `бандл ${milaBundle}`);
+  const milaBank = await page.evaluate(() => window.faceRig?.bank?.frames?.length ?? 0);
+  record("Мила: риг стартовый (банк кадров)", milaReady && milaBank >= 900, `кадров ${milaBank}`);
 
   const veraReady = await selectCharacter(page, "вера", "faceRig");
   record("Вера: риг поднялся после переключения", veraReady);
-  // оба персонажа теперь на FaceRig, поэтому «сменился риг» = сменился бандл,
+  // «сменился риг» = сменился рендер (банк кадров -> mesh-бандл Веры),
   // а не наличие окна: старый инстанс переписывается конструктором
   const swapped = await page.evaluate(() => ({
     bundle: window.faceRig?.bundle?.id ?? null,
+    bank: window.faceRig?.bank?.frames?.length ?? 0,
     disposed: window.faceRig?.dead ?? null,
     robot: !!window.robotRig,
   }));
   record(
-    "переключение сменило бандл рига",
-    swapped.bundle === "vera",
-    `bundle=${swapped.bundle} robotRig=${swapped.robot}`,
+    "переключение сменило рендер рига",
+    swapped.bundle === "vera" && swapped.bank === 0,
+    `bundle=${swapped.bundle} bank=${swapped.bank} robotRig=${swapped.robot}`,
   );
 
   if (veraReady) {
@@ -81,8 +82,8 @@ async function main() {
   }
 
   const back = await selectCharacter(page, "мила", "faceRig");
-  const backBundle = await page.evaluate(() => window.faceRig?.bundle?.id ?? null);
-  record("обратно на Милу переключается", back && backBundle === "mila", `бандл ${backBundle}`);
+  const backBank = await page.evaluate(() => window.faceRig?.bank?.frames?.length ?? 0);
+  record("обратно на Милу переключается", back && backBank >= 900, `кадров ${backBank}`);
   if (back) {
     const c = await shot(page, "mila-after-switch");
     record("Мила после обратного переключения рисует кадр", c.kb > BASE_KB, `${c.kb} КБ`);

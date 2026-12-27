@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Смоук-тест клиента (быстрый контур): приложение открывается, риг Милы живой,
- * кадр непустой, голова поворачивается вслед за фазой разговора.
+ * Смоук-тест клиента (быстрый контур): приложение открывается, риг Милы
+ * (банк живых кадров) живой, кадр непустой, поза идёт вслед за фазой
+ * разговора, а выбор кадра — вслед за желаемым состоянием.
  *
  *   npm run smoke
  *   SMOKE_URL=http://127.0.0.1:5199 npm run smoke   — по уже поднятому dev-серверу
@@ -9,6 +10,12 @@
  * Переключение персонажей вынесено в smoke-switch.mjs: оно поднимает второй риг
  * и заново грузит ассеты, то есть в несколько раз дороже всего остального.
  * Общая часть и причины, по которым проверять надо именно так, — в smoke-lib.mjs.
+ *
+ * Мила больше не mesh: FaceRig остался для Веры, и его ассерты (сетка, LUT,
+ * полость рта) теперь живут в smoke-switch. Здесь проверяется новое поведение:
+ * банк загружен, кадр выбирается по состоянию, рот следует виземе, моргание
+ * находит закрытые глаза. Каждая проверка мутируется: сломай pick()/desiredZ —
+ * смоук обязан покраснеть.
  */
 
 import {
@@ -20,15 +27,63 @@ import {
   record,
   rigTurns,
   shot,
-  mouthCavity,
   startServer,
   summary,
   waitForRig,
-  OUT,
 } from "./smoke-lib.mjs";
-import { groupStats } from "./pngstats.mjs";
-import { join } from "node:path";
-import { writeFileSync } from "node:fs";
+
+/**
+ * Заглушка SpeechRecognition до кода приложения (openPage → addInitScript).
+ * Боевое распознавание в смоуке финализирует тишину пустыми фразами и
+ * сбрасывает фазу listening в idle — кивки от этого умирают не из-за рига.
+ * Стаб шлёт непрерывный interim (onInterim), пока включён флаг __talk:
+ * приложение само ставит фазу и зовёт userActivity — ровно как на живой
+ * речи. Коммита (onUtterance) нет → ни одного запроса к LLM.
+ */
+const STUB_RECOGNITION = `
+window.SpeechRecognition = class {
+  constructor() {
+    this.onresult = null; this.onerror = null; this.onend = null;
+    this.lang = ""; this.interimResults = false; this.continuous = false;
+    this._i = 0;
+  }
+  start() {
+    if (this._i) return;
+    this._i = setInterval(() => {
+      if (!window.__talk || !this.onresult) return;
+      this.onresult({ results: [{ isFinal: false, 0: { transcript: "слышу тебя, продолжай" } }] });
+    }, 400);
+  }
+  stop() {}
+  abort() { clearInterval(this._i); this._i = 0; }
+};
+window.webkitSpeechRecognition = window.SpeechRecognition;
+`;
+
+/** RMS ошибки «выбранный кадр ↔ желаемая цель» и опорного кадра 0. */
+const match = (page, i) =>
+  page.evaluate((idx) => {
+    const r = window.faceRig;
+    const b = r.bank;
+    const d = b.dims.length;
+    const want = r.desired();
+    const at = (k) => {
+      let s = 0;
+      for (let j = 0; j < d; j++) {
+        const dz = b.zs[k * d + j] - want[j];
+        s += dz * dz;
+      }
+      return Math.sqrt(s / d);
+    };
+    return { sel: at(idx < 0 ? r.cur : idx), ref: at(0), open: b.zs[r.cur * d], eye: b.zs[r.cur * d + 4] };
+  }, i);
+
+/** z открытости рта у выбранного кадра. */
+const openZ = (page) =>
+  page.evaluate(() => {
+    const r = window.faceRig;
+    return { sel: r.bank.zs[r.cur * r.bank.dims.length], want: r.desired()[0] };
+  });
 
 async function main() {
   const server = await startServer();
@@ -38,27 +93,43 @@ async function main() {
     return summary();
   }
 
-  const { browser, page, errors } = await openPage(server.url);
+  const { browser, page, errors } = await openPage(server.url, STUB_RECOGNITION);
   record("страница собрана: канвас и переключатель персонажей", true);
 
-  // Мила на mesh-риге: бандл собирается из src/assets/mila, окно — faceRig
+  // Мила на банке кадров: bank.json из public/bank/mila, окно — faceRig
   const ready = await waitForRig(page, "faceRig");
   const identity = await page.evaluate(() => ({
-    bundle: window.faceRig?.bundle?.id ?? null,
-    channels: window.faceRig?.channels?.length ?? 0,
+    frames: window.faceRig?.bank?.frames?.length ?? 0,
+    dims: window.faceRig?.bank?.dims?.length ?? 0,
   }));
-  record("Мила: риг инициализирован", ready, `бандл ${identity.bundle}, каналов ${identity.channels}`);
+  record(
+    "Мила: банк кадров загружен",
+    ready && identity.frames >= 900 && identity.dims === 9,
+    `${identity.frames} кадров, осей ${identity.dims}`,
+  );
   // «риг инициализирован» не значит «риг живой»: после HMR/StrictMode в
-  // window.faceRig может висеть утилизированный инстанс с остановленным rAF —
-  // тогда все замеры позы/мимики дают 0.0 и тест выглядит как поломка рига.
+  // window.faceRig может висеть утилизированный инстанс с остановленным rAF.
+  // Ждём прибавки времени с запасом по стене: на swiftshader rAF и рисование
+  // кадров банка идут медленно, фиксированные 1.2 с давали ложный FAIL.
   const loopAlive = await page.evaluate(
     () =>
       new Promise((done) => {
-        const t0 = window.faceRig.time, n0 = window.faceRig.prog ? 1 : 0;
-        setTimeout(() => done(window.faceRig.time > t0 + 0.2 && n0 === 1), 1200);
+        const t0 = window.faceRig.time;
+        const end = Date.now() + 6000;
+        const poll = () => {
+          if (window.faceRig.time > t0 + 0.2) return done(true);
+          if (Date.now() > end) return done(false);
+          setTimeout(poll, 150);
+        };
+        poll();
       }),
   );
-  record("Мила: цикл анимации крутится (риг не утилизирован)", loopAlive, `time ${await page.evaluate(() => +window.faceRig.time.toFixed(1))}, программа ${await page.evaluate(() => !!window.faceRig.prog)}`);
+  record(
+    "Мила: цикл анимации крутится (риг не утилизирован)",
+    loopAlive,
+    `time ${await page.evaluate(() => +window.faceRig.time.toFixed(1))}`,
+  );
+
   if (ready) {
     const a = await shot(page, "mila-calm");
     record("Мила: кадр не пустой", a.kb > BASE_KB, `${a.kb} КБ`);
@@ -66,159 +137,68 @@ async function main() {
     const b = await shot(page, "mila-think");
     record("Мила: картинка меняется между позами", changed(a, b), `${a.kb} -> ${b.kb} КБ`);
 
-    // Мимика: канал обязан дождаться сетки. По скриншотам это не проверить —
-    // лицо непрерывно дышит, два кадра различаются всегда; читаем rest. Ждём по
-    // времени симуляции: на swiftshader rAF идёт ~7 кадров/с. Моргание на время
-    // замеров глушится (nextBlink — private только для TypeScript): случайное
-    // моргание внутри окна замера давало «browUp 21.5 px» на цели, урезанной до
-    // 2%, — тест был зелёным на мёртвой цели.
-    const arm = () =>
-      page.evaluate(() => {
-        window.faceRig.blinkT = -1;
-        window.faceRig.nextBlink = 1e9;
-      });
-    const snap = () => page.evaluate(() => Array.from(window.faceRig.rest));
-    const clear = () =>
-      page.evaluate(() => {
-        for (const c of window.faceRig.channels) window.faceRig.setChannel(c, null);
-      });
-    const floor = { open: 8, smile: 4, browUp: 3, pucker: 8 };
-    // LUT: канал обязан выбирать правильную фотографию губ. Argmax весов —
-    // по ИМЕНИ состояния (не по индексу), поэтому перестановка клеток в
-    // rig.json тест не ломает, а рассогласование имя→фото — ломает.
-    const lutWant = { open: "aa", smile: "smile", browUp: "rest", pucker: "pucker" };
-    for (const [ch, min] of Object.entries(floor)) {
-      await clear();
-      await settle(page, "faceRig", 0.9);
-      await arm();
-      const a0 = await snap();
-      const moved = await page.evaluate((c) => {
-        const rig = window.faceRig.bundle.rig;
-        const t = rig.targets[c];
-        let k = 0;
-        for (let i = 0; i < rig.count; i++) if (Math.hypot(t[2 * i], t[2 * i + 1]) > 0.5) k++;
-        return k;
-      }, ch);
-      await page.evaluate((c) => window.faceRig.setChannel(c, 1), ch);
-      await settle(page, "faceRig", 1.3);
-      await arm();
-      const a1 = await snap();
-      let peak = 0;
-      for (let i = 0; i < a0.length; i++) peak = Math.max(peak, Math.abs(a1[i] - a0[i]));
-      record(
-        `Мила: канал «${ch}» двигает сетку (≥${min} px, опора ${moved} вершин)`,
-        peak >= min && moved >= 20,
-        `${peak.toFixed(1)} px`,
-      );
-      const argmax = await page.evaluate(() => {
-        const w = Array.from(window.faceRig.lutWeights());
-        const st = window.faceRig.lutStates;
-        let k = 0;
-        for (let i = 1; i < st.length; i++) if (w[i] > w[k]) k = i;
-        return st[k];
-      });
-      record(`Мила: LUT на «${ch}» берёт клетку «${lutWant[ch]}»`, argmax === lutWant[ch], `факт ${argmax}`);
-    }
-    // гибрид: открытый рот запрещает закрытогубые клетки, даже если трубочка
-    // задана на максимум — иначе «У» посреди слова выглядело бы закрытым ртом
+    // Выбор кадра обязан следовать за позой фазы: ошибка «кадр ↔ цель» у
+    // выбранного кадра меньше, чем у стартового. Мутация: pick() → 0 всегда —
+    // ошибки совпадут и проверка покраснеет.
     await page.evaluate(() => {
-      window.faceRig.setChannel("open", 1);
-      window.faceRig.setChannel("pucker", 1);
+      window.faceAgent.setHeld(null);
+      window.faceAgent.setPhase("thinking");
     });
-    await settle(page, "faceRig", 1.3);
-    const mix = await page.evaluate(() => {
-      const w = Array.from(window.faceRig.lutWeights());
-      const st = window.faceRig.lutStates;
-      let k = 0;
-      for (let i = 1; i < st.length; i++) if (w[i] > w[k]) k = i;
-      return [st[k], w[st.indexOf("pucker")]];
-    });
-    record("Мила: открытый рот гасит закрытогубые клетки", mix[0] === "aa" && mix[1] < 0.1, `${mix[0]}, pucker=${mix[1].toFixed(2)}`);
-
-    // «Чёрный рот». Группа рта в покое — это шов по линии смыкания губ (её
-    // намеренно кладёт на seam build_face_rig), а при открытии цели `open`
-    // раскрывают её до кантура губ кадра aa: 284 px² -> 5679 px² у Милы. Если
-    // раскрытие пропадёт, полость перестанет закрываться пластиной и под mesh
-    // высветится дыра. Бокс считается и в покое, и с целью open.
-    const mouthGeo = await page.evaluate(() => {
-      const rig = window.faceRig.bundle.rig, v = [...new Set(rig.mouth)], P = rig.pos, O = rig.targets.open;
-      const cb = rig.crop.mouth, ref = (cb[2] - cb[0]) * (cb[3] - cb[1]);
-      const ext = (arr) => {
-        let a = Infinity, z = -Infinity;
-        for (const q of arr) { if (!(q < a)) continue; }
-        for (let q of arr) { if (q < a) a = q; if (q > z) z = q; }
-        return [a, z];
-      };
-      const bbox = (add) => {
-        const [x0, x1] = ext(v.map((i) => P[i * 2] + (add ? O[i * 2] : 0)));
-        const [y0, y1] = ext(v.map((i) => P[i * 2 + 1] + (add ? O[i * 2 + 1] : 0)));
-        return Number.isFinite(x0 + x1 + y0 + y1) ? (x1 - x0) * (y1 - y0) : -1;
-      };
-      return { rest: bbox(false) / ref, open: bbox(true) / ref, verts: v.length, hasLut: !!rig.lut };
-    });
+    await settle(page, "faceRig", 1.6);
+    const m = await match(page, -1);
     record(
-      "Мила: группа рта раскрывается вместе с челюстью",
-      mouthGeo.hasLut && mouthGeo.open >= 0.1 && mouthGeo.open >= mouthGeo.rest * 3,
-      `вершин ${mouthGeo.verts}, bbox ${(mouthGeo.rest * 100).toFixed(1)}% бокса в покое -> ${(mouthGeo.open * 100).toFixed(1)}% при open=1`,
+      "Мила: выбранный кадр ближе к цели фазы, чем стартовый",
+      m.sel <= m.ref - 0.05,
+      `err ${m.sel.toFixed(3)} против опорного ${m.ref.toFixed(3)}`,
     );
-    // яркость рта в боксе LUT — по первоисточнику: клетка «open» в lut.jpg имеет
-    // среднюю 101.9 в тех же координатах, падение на треть и есть «чёрный рот»
-    const boxNorm = await page.evaluate(() => {
-      const rig = window.faceRig.bundle.rig, b = rig.lut ? rig.lut.box : rig.crop.mouth;
-      return [b[0] / rig.size[0], b[1] / rig.size[1], (b[2] - b[0]) / rig.size[0], (b[3] - b[1]) / rig.size[1]];
-    });
-    const mouthShot = async (tag, open) => {
-      await clear();
-      await page.evaluate((o) => {
-        window.faceRig.setChannel("open", o);
-        window.faceRig.setMouth({ open: o, wide: 0.15, pucker: 0, press: 0, upperLip: 0 });
-      }, open);
-      await settle(page, "faceRig", 1.4);
-      const url = await page.evaluate(
-        () =>
-          new Promise((done) => {
-            requestAnimationFrame(() => {
-              try {
-                done(document.querySelector("canvas").toDataURL("image/png"));
-              } catch (e) {
-                done("ERR:" + e.message);
-              }
-            });
-          }),
-      );
-      if (url.startsWith("ERR:")) return null;
-      const file = join(OUT, `${tag}.png`);
-      writeFileSync(file, Buffer.from(url.slice(url.indexOf(",") + 1), "base64"));
-      return groupStats(file, boxNorm);
-    };
-    const mOpen = await mouthShot("mouth-open", 0.6);
-    record("Мила: открытый рот не темнее фотографии рта", !!mOpen && mOpen.mean >= 84 && mOpen.dark <= 20, mOpen ? `средняя ${mOpen.mean}, тёмных ${mOpen.dark}%, светлых ${mOpen.bright}%` : "bitmap не читается");
-    const cavM = await mouthCavity(page);
-    record("Мила: полость рта не чёрная дыра", !!cavM && cavM.cavity.mean >= 70 && cavM.cavity.dark <= 42, cavM ? `средняя ${cavM.cavity.mean}, тёмных ${cavM.cavity.dark}%` : "bitmap не читается");
-    // полностью открыт: в верхней полосе полости обязан быть светлый зубной ряд.
-    // Синтетическая пластина давала p95 73 (Мила) и 98 (Вера), фотография — 114 и 137
-    await page.evaluate(() => {
-      window.faceRig.setChannel("open", 1);
-      window.faceRig.setMouth({ open: 1, wide: 0.15, pucker: 0, press: 0, upperLip: 0 });
-    });
-    await settle(page, "faceRig", 1.4);
-    const full = await mouthCavity(page);
-    record("Мила: в открытом рту видны зубы", !!full && full.teeth.p95 >= 105 && full.cavity.mean >= 55, full ? `верх полости p95 ${full.teeth.p95}, средняя полости ${full.cavity.mean}` : "bitmap не читается");
-    const mShut = await mouthShot("mouth-shut", 0);
-    record("Мила: закрытый рот не затемнён пластиной зубов", !!mShut && mShut.mean >= 90 && mShut.dark <= 12, mShut ? `средняя ${mShut.mean}, тёмных ${mShut.dark}%` : "bitmap не читается");
-    await clear();
-    await page.evaluate(() => window.faceRig.setMouth(null));
 
-    await clear();
-    await settle(page, "faceRig", 0.9);
-    const before = await snap();
+    // Рот: визема управляет выбором. Полностью открытый рот должен дать кадр
+    // с z.open ≥ 0.5 (верхняя треть референса), закрытый — опустить к медиане.
+    await page.evaluate(() =>
+      window.faceRig.setMouth({ open: 1, wide: 0.15, pucker: 0, press: 0, upperLip: 0 }),
+    );
+    await settle(page, "faceRig", 1.4);
+    const mo = await openZ(page);
+    record(
+      "Мила: открытая визема выбирает кадр с открытым ртом (z ≥ 0.5)",
+      mo.sel >= 0.5,
+      `z.open=${mo.sel.toFixed(2)} (цель ${mo.want.toFixed(2)})`,
+    );
+    await page.evaluate(() => window.faceRig.setMouth(null));
+    await settle(page, "faceRig", 1.6);
+    const ms = await openZ(page);
+    record(
+      "Мила: без речи рот возвращается к покою (z ≤ 0.4)",
+      ms.sel <= 0.4,
+      `z.open=${ms.sel.toFixed(2)}`,
+    );
+
+    // Моргание: blink() обязан довести выбор до кадров с закрытыми глазами.
+    // Считаем выборы в stats (моргание короткое, опросом его легко пропустить).
+    const b0 = await page.evaluate(() => window.faceRig.stats.blinkPicks);
     await page.evaluate(() => window.faceRig.blink());
-    await settle(page, "faceRig", 0.1);
-    const during = await snap();
-    let bl = 0;
-    for (let i = 0; i < before.length; i++) bl = Math.max(bl, Math.abs(during[i] - before[i]));
-    record("Мила: моргание двигает сетку (≥2 px)", bl >= 2, `${bl.toFixed(1)} px`);
-  }
+    const btrace = [];
+    let blinkPicks = b0;
+    for (let i = 0; i < 30; i++) {
+      const s = await page.evaluate(() => {
+        const r = window.faceRig;
+        return {
+          n: r.stats.blinkPicks,
+          z: +r.zCur[4].toFixed(2),
+          e: +r.bank.zs[r.cur * r.bank.dims.length + 4].toFixed(2),
+          bt: +r.blinkT.toFixed(2),
+        };
+      });
+      blinkPicks = s.n;
+      btrace.push(`${s.bt}/${s.z}/${s.e}`);
+      if (blinkPicks > b0) break;
+      await page.waitForTimeout(40);
+    }
+    record(
+      "Мила: моргание выбирает кадр закрытых глаз",
+      blinkPicks > b0,
+      `${blinkPicks - b0} выборов; blinkT/zЦель/zКадр: ${btrace.slice(0, 12).join(" ")}`,
+    );
 
     // финальный честный замер: трасса yaw по ходу симуляции одним циклом
     const path = await page.evaluate(async () => {
@@ -256,20 +236,53 @@ async function main() {
     }
 
     // Активное слушание: пока «говорит» собеседник (поток interim-текста),
-    // агент обязан кивать. Счётчик/stats — не пиксели: детерминированно.
+    // агент обязан кивать. Включаем флаг заглушки — interim шлёт стаб, фазу
+    // и userActivity ставит само приложение (тот же путь, что на живой речи).
+    // Счётчик/stats — не пиксели: детерминированно.
+    await page.evaluate(() => {
+      window.__talk = true;
+    });
     const nods = await page.evaluate(async () => {
       const rig = window.faceRig;
-      window.faceAgent.setHeld(null);
-      window.faceAgent.setPhase("listening");
+      // прогрев: выводим из thinking (после замера позы) и ждём, пока interim
+      // поднимет фазу и она застынет в listening (interim сам из thinking
+      // фазу не двигает — это осознанное поведение useAgent)
+      let stable = 0;
+      for (let i = 0; i < 40 && stable < 3; i++) {
+        window.faceAgent.setHeld(null);
+        window.faceAgent.setPhase("listening");
+        await new Promise((r) => setTimeout(r, 150));
+        stable = window.faceAgent.phase() === "listening" ? stable + 1 : 0;
+      }
       const n0 = rig.stats.nods;
       const t0 = rig.time;
+      const trace = [];
+      let lastSample = 0;
       while (rig.time - t0 < 9) {
-        rig.userActivity(); // собеседник ещё говорит
+        if (rig.time - t0 - lastSample >= 0.5) {
+          lastSample = rig.time - t0;
+          trace.push(
+            `${(rig.time - t0).toFixed(1)}:${rig.mood[0]}/${window.faceAgent.shown()[0]}/${window.faceAgent.phase()[0]}`,
+          );
+        }
         await new Promise((r) => setTimeout(r, 120));
       }
-      return rig.stats.nods - n0;
+      return {
+        nods: rig.stats.nods - n0,
+        ack: +rig.nextAck.toFixed(2),
+        talk: +(rig.time - rig.userTalkT).toFixed(2),
+        trace: trace.join(" "),
+      };
     });
-    record("Мила: слушая кивает (≥1 микрокивок за 9 c речи)", nods >= 1, `${nods}`);
+    await page.evaluate(() => {
+      window.__talk = false;
+    });
+    record(
+      "Мила: слушая кивает (≥1 микрокивок за 9 c речи)",
+      nods.nods >= 1,
+      `${nods.nods} (ack=${nods.ack}, talk=${nods.talk}; ${nods.trace})`,
+    );
+  }
 
   record("нет ошибок страницы", errors.length === 0, errors.slice(0, 2).join(" | ").slice(0, 240));
 

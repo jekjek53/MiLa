@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { CHARACTERS, type CharacterId } from "../characters";
 import type { FaceController } from "./FaceController";
 import { FaceRig } from "./FaceRig";
+import { FrameRig } from "./FrameRig";
 import { RobotRig } from "./RobotRig";
 import { BUNDLES } from "./rigBundle";
 
@@ -16,9 +17,14 @@ export function AgentFace({ characterId, onReady, label }: Props) {
     let rig: FaceController | null = null;
     setLive(false);
     try {
-      // Mesh, если для персонажа собран бандл; иначе — 2D-патчи.
-      const bundle = BUNDLES[characterId];
-      rig = bundle ? new FaceRig(ref.current!, bundle) : new RobotRig(ref.current!);
+      // Мила — банк живых кадров (настоящий объём при повороте), Вера — mesh,
+      // персонаж без бандла — 2D-патчи RobotRig.
+      rig =
+        characterId === "mila"
+          ? new FrameRig(ref.current!)
+          : BUNDLES[characterId]
+            ? new FaceRig(ref.current!, BUNDLES[characterId])
+            : new RobotRig(ref.current!);
       const instance = rig;
       instance.start()
         .then(() => {
