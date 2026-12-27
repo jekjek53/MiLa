@@ -5,7 +5,8 @@ export type Verbosity = "short" | "detailed";
 export type VoiceSettings = {
   ttsProvider: TtsProvider;
   verbosity: Verbosity;
-  /** Перебивание голосом: на время ответа агента микрофон не глушится. */
+  /** Перебивание голосом: на время ответа агента микрофон не глушится.
+   *  По умолчанию выключено — включается в настройках, см. `DEFAULTS`. */
   bargeIn: boolean;
 };
 
@@ -25,7 +26,7 @@ const KEY = "mila-voice-v1";
 // fallback, чтобы настройки не сбросились из-за переименования; запись всегда
 // идёт в новый.
 const LEGACY_KEY = "vera-agent-voice-v1";
-const DEFAULTS: VoiceSettings = { ttsProvider: "supertonic", verbosity: "short", bargeIn: true };
+const DEFAULTS: VoiceSettings = { ttsProvider: "supertonic", verbosity: "short", bargeIn: false };
 
 export function loadSettings(): VoiceSettings {
   try {
@@ -34,8 +35,11 @@ export function loadSettings(): VoiceSettings {
     return {
       ttsProvider: TTS_PROVIDERS.some((p) => p.id === raw.ttsProvider) ? (raw.ttsProvider as TtsProvider) : DEFAULTS.ttsProvider,
       verbosity: raw.verbosity === "short" || raw.verbosity === "detailed" ? raw.verbosity : DEFAULTS.verbosity,
-      // Настройки, сохранённые до появления перебивания, ключа не содержат: включаем.
-      bargeIn: raw.bargeIn !== false,
+      // Перебивание — по включению, а не по умолчанию: пока фильтр эха не
+      // проверен на реальном железе, постоянный микрофон во время озвучки
+      // оборачивается тем, что агент перебивает сам себя (Edge/Edgle,
+      // «натуральные» голоса без boundary-событий). См. AGENTS.md §2.
+      bargeIn: raw.bargeIn === true,
     };
   } catch {
     return { ...DEFAULTS };
