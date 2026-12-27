@@ -4,10 +4,14 @@ name: face smoke
 # поднялся, кадр выбирается по фазе, визема доходит до рта, моргание не
 # промахивается, WebGL Веры рисуется, перебивание работает.
 #
-# Отдельным job'ом, а не вместе с `ci.yml`: смоуки тянут dev-сервер и браузер,
-# живут 1–2 минуты и честно падают, когда не хватает памяти (проверено на
-# локальной машине с забитым /tmp). В общем job'е это выглядело бы как
-# «сломаны юниты».
+# Отдельным workflow, а не вместе с `ci.yml`: смоуки тянут dev-сервер и
+# браузер, живут 1–2 минуты и честно падают, когда не хватает памяти (на
+# локальной машине с забитым /tmp `smoke-switch` падал на скриншоте Веры).
+# В общем job'е это выглядело бы как «сломаны юниты».
+#
+# Сервер поднимается явным шагом и передаётся через SMOKE_URL, а не спавнится из
+# smoke-lib: так остаётся только один способ запустить vite, и если он не
+# поднялся — это видно по логу в том же job'е, а не по каскаде из 45 таймаутов.
 
 on:
   push:
@@ -31,16 +35,16 @@ jobs:
   smoke:
     name: смоук · Мила / Вера / перебивание
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    env:
-      # tmpdir, в который смоуки пишут скриншоты (smoke-lib пишет в
-      # os.tmpdir()/mila-smoke-XXXX): так их можно отдать артефактом, не
-      # выковыривая путь из лога. Значение литералом: контекст runner в
-      # jobs.<id>.env недоступен (это и поймал actionlint).
-      TMPDIR: /tmp/mila-ci
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: client
+    env:
+      SMOKE_URL: http://127.0.0.1:5199
+      # tmpdir смоуков (smoke-lib пишет в os.tmpdir()/mila-smoke-XXXX) — чтобы
+      # скриншоты отдавались артефактом без выковыривания пути из лога.
+      # Литералом: контекст runner в jobs.<id>.env недоступен (поймал actionlint).
+      TMPDIR: /tmp/mila-ci
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -49,21 +53,38 @@ jobs:
           cache: npm
           cache-dependency-path: client/package-lock.json
       - run: npm ci
-      # smoke-lib.mjs сначала пробует связанный браузер Playwright и только
-      # потом системный Chrome — берём связанный, он воспроизводим
+      # smoke-lib сначала пробует связанный браузер Playwright, только потом
+      # системный Chrome — берём связанный, он воспроизводим
       - run: npx playwright install --with-deps chromium
-      - run: mkdir -p "$TMPDIR"
+      - name: dev-сервер
+        run: |
+          mkdir -p "$TMPDIR"
+          nohup npx vite --port 5199 --strictPort --host 127.0.0.1 >/tmp/vite.log 2>&1 &
+          timeout 90 bash -c 'until curl -sf -o /dev/null "$SMOKE_URL"; do sleep 1; done' \
+            || { tail -40 /tmp/vite.log; exit 1; }
       - name: смоук лица (19 ассертов)
+        timeout-minutes: 7
         run: npm run smoke
       - name: переключение персонажей (13 ассертов)
+        timeout-minutes: 6
         run: npm run smoke:switch
       - name: перебивание голосом (13 ассертов)
+        timeout-minutes: 6
         run: npm run smoke:barge
+      - name: почему встало
+        if: failure()
+        run: |
+          echo "---- vite ----"
+          tail -60 /tmp/vite.log || true
+          echo "---- память ----"
+          free -m || true
       - name: скриншоты и логи
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: smoke-shots
-          path: /tmp/mila-ci
+          path: |
+            /tmp/mila-ci
+            /tmp/vite.log
           if-no-files-found: warn
           retention-days: 7

@@ -101,6 +101,7 @@ jobs:
           npm ci
           npx playwright install --with-deps chromium
       - name: синтетическая речь с канваса → те же метрики
+        timeout-minutes: 8
         working-directory: client
         env:
           SMOKE_URL: http://127.0.0.1:5199
@@ -118,6 +119,7 @@ jobs:
           python tools/measure_motion.py ../rig-frames "риг: состояния речи" > ../rig-metrics.txt
           tail -40 ../vite.log > ../vite-tail.log || true
       - name: бандл собирается и банк на месте
+        timeout-minutes: 8
         working-directory: client
         run: |
           npm run build
