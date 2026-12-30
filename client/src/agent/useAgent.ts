@@ -176,6 +176,11 @@ export function useAgent() {
             setProgress({ id, segment, char });
             if (words++ % 3 === 0) rig.current?.accent(.6 + Math.random() * .6);
           },
+          // браузер ждёт жеста, чтобы пустить звук: без подсказки реплика «молчит»
+          onBlocked: (blocked) => {
+            if (my !== turn.current) return;
+            setNotice(blocked ? "Браузер ждёт нажатия, чтобы включить голос. Нажмите в любом месте окна." : "");
+          },
         }, character.voice, settings.ttsProvider);
         if (!done || my !== turn.current) return;
         setProgress(null);

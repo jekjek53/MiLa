@@ -26,6 +26,12 @@ const SHAPES: [string, MouthShape, number][] = [
 const LATIN: Record<string, string> = { a: "а", e: "э", i: "и", y: "и", o: "о", u: "у", m: "м", b: "м", p: "м", f: "ф", v: "ф", w: "у", s: "с", z: "с" };
 const REST = S();
 
+/** Жесты, после которых браузер снова пускает звук (см. waitGesture). */
+const GESTURES = ["pointerdown", "keydown"] as const;
+
+/** Исход одной внешней фразы: звук пошёл, не пошёл из-за политики браузера, или ошибка. */
+type ExtResult = "ok" | "fail" | "blocked";
+
 function shapeOf(ch: string): [MouthShape, number] {
   const c = LATIN[ch] ?? ch;
   const hit = SHAPES.find(([set]) => set.includes(c));
@@ -107,6 +113,8 @@ export type SpeakHandlers = {
   onSegment: (index: number, segment: Segment) => void;
   onMouth: (shape: MouthShape | null) => void;
   onWord: (segment: number, char: number) => void;
+  /** браузер не пустил звук без жеста: true — ждём нажатия, false — жест был, повтор пошёл */
+  onBlocked?: (blocked: boolean) => void;
 };
 
 /** Произносит фразы по очереди и отдаёт форму рта синхронно с голосом. */
@@ -193,7 +201,22 @@ export class Speaker {
       h.onSegment(i, segments[i]);
       const external = voiced && ttsProvider !== "browser";
       let ok = false;
-      if (external) ok = await this.oneExternal(segments[i].text, ttsProvider, i, id, h);
+      if (external) {
+        let r = await this.oneExternal(segments[i].text, ttsProvider, i, id, h);
+        // Браузер не пустил звук без жеста. Раньше тут был тихий откат на
+        // speechSynthesis: он молчал (нет голоса или нет жеста), а рот
+        // двигался по таймеру — «говорит, но не слышно». Теперь ждём нажатия
+        // и повторяем эту же фразу.
+        while (r === "blocked") {
+          if (id !== this.run) return finish(false);
+          h.onBlocked?.(true);
+          await this.waitGesture(id);
+          if (id !== this.run) return finish(false);
+          h.onBlocked?.(false);
+          r = await this.oneExternal(segments[i].text, ttsProvider, i, id, h);
+        }
+        ok = r === "ok";
+      }
       if (!ok) {
         if (id !== this.run) return finish(false);
         await this.one(segments[i].text, i, id, voiced, h, voiceProfile);
@@ -219,7 +242,10 @@ export class Speaker {
         body: JSON.stringify({ text, provider }),
       });
       if (!res.ok) throw new Error(`TTS HTTP ${res.status}`);
-      const url = URL.createObjectURL(await res.blob());
+      const blob = await res.blob();
+      // пустой или обрезанный ответ — ошибка, а не «проигралось» в тишине
+      if (blob.size < 64) throw new Error(`TTS: пустой ответ (${blob.size} байт)`);
+      const url = URL.createObjectURL(blob);
       if (this.urls.size >= 80) {
         const oldest = this.urls.keys().next().value;
         if (oldest !== undefined) {
@@ -238,10 +264,26 @@ export class Speaker {
     }
   }
 
+  /** Ждёт жеста пользователя или смены реплики (stop) — что наступит раньше. */
+  private waitGesture(id: number): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearInterval(poll);
+        for (const t of GESTURES) window.removeEventListener(t, done, true);
+        resolve();
+      };
+      const poll = setInterval(() => {
+        if (id !== this.run) done();
+      }, 200);
+      for (const t of GESTURES) window.addEventListener(t, done, true);
+    });
+  }
+
   /**
    * Проигрывает синтезированное аудио; рот двигается по таймлайну фразы,
-   * растянутому к реальной длительности файла. false → вызывающий
-   * переключается на браузерный speechSynthesis.
+   * растянутому к реальной длительности файла. "blocked" — браузер запретил
+   * звук без жеста (вызывающий ждёт нажатия и повторяет), "fail" — файла нет
+   * или он не играется (тогда браузерный голос как запасной вариант).
    */
   private oneExternal(
     text: string,
@@ -249,34 +291,37 @@ export class Speaker {
     seg: number,
     id: number,
     h: SpeakHandlers,
-  ): Promise<boolean> {
+  ): Promise<ExtResult> {
     return this.audioUrl(text, provider).then(
       (url) =>
-        new Promise<boolean>((resolve) => {
-          if (id !== this.run) return resolve(false);
+        new Promise<ExtResult>((resolve) => {
+          if (id !== this.run) return resolve("fail");
           const audio = new Audio(url);
           this.ext = audio;
           const { frames, total } = timeline(text);
           let done = false;
           let f = 0;
           let spoken = -1;
-          const finish = (ok: boolean) => {
+          const finish = (r: ExtResult) => {
             if (done) return;
             done = true;
             clearTimeout(guard);
-            if (this.ext === audio) this.ext = null;
-            audio.removeAttribute("src");
-            resolve(ok);
+            // элемент общий: отцепляем только свою фразу, чужую не трогаем
+            if (this.ext === audio) {
+              this.ext = null;
+              audio.removeAttribute("src");
+            }
+            resolve(r);
           };
-          const guard = setTimeout(() => finish(false), 120_000);
+          const guard = setTimeout(() => finish("fail"), 120_000);
           audio.onended = () => {
             h.onMouth(REST);
-            finish(true);
+            finish("ok");
           };
-          audio.onerror = () => finish(false);
+          audio.onerror = () => finish("fail");
           const tick = () => {
             if (done) return;
-            if (id !== this.run) return finish(false);
+            if (id !== this.run) return finish("fail");
             const durationMs = (audio.duration || 0) * 1000;
             if (durationMs > 0 && total > 0) {
               const scale = durationMs / total;
@@ -294,9 +339,11 @@ export class Speaker {
             }
             setTimeout(tick, 16);
           };
-          audio.play().then(tick).catch(() => finish(false));
+          audio.play().then(tick, (e: DOMException) =>
+            finish(e?.name === "NotAllowedError" ? "blocked" : "fail"),
+          );
         }),
-      () => Promise.resolve(false),
+      () => Promise.resolve<ExtResult>("fail"),
     );
   }
 
