@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CHARACTERS, savedCharacter, STORAGE_KEY, type Character, type CharacterId } from "../characters";
+import { CHARACTERS, type Character, type CharacterId } from "../characters";
 import type { Mood } from "../face/expressions";
 import type { FaceController } from "../face/FaceController";
 import { isBargeIn, isEchoReply, isRepeatBurst } from "./bargeIn";
@@ -40,7 +40,6 @@ const greeting = (character: Character, id: number): Message => ({
 });
 
 export function useAgent() {
-  const first = useRef<CharacterId>(savedCharacter());
   const rig = useRef<FaceController | null>(null);
   const speaker = useRef(new Speaker());
   const mic = useRef<AlwaysMic | null>(null);
@@ -50,9 +49,8 @@ export function useAgent() {
   /** последний отправленный ход — вход для дедупа петли (isRepeatBurst) */
   const lastSent = useRef({ text: "", at: 0 });
 
-  const [characterId, setCharacterId] = useState<CharacterId>(first.current);
-  const character = CHARACTERS[characterId];
-  const [messages, setMessages] = useState<Message[]>(() => [greeting(CHARACTERS[first.current], 0)]);
+  const character = CHARACTERS.mila;
+  const [messages, setMessages] = useState<Message[]>(() => [greeting(CHARACTERS.mila, 0)]);
   const [phase, setPhase] = useState<Phase>("idle");
   const [progress, setProgress] = useState<Progress>(null);
   const [held, setHeld] = useState<Mood | null>(null);
@@ -273,25 +271,10 @@ export function useAgent() {
     else setMicOn(true); // эффект выше перезапустит слушание — клик уже жест
   }, [micOn]);
 
-  const selectCharacter = useCallback((id: CharacterId) => {
-    if (id === characterId) return;
-    interrupt();
-    setInterim("");
-    setHeld(null);
-    setMood("smile");
-    setTyping(false);
-    setNotice("");
-    setCharacterId(id);
-    setMessages((list) => [...list, greeting(CHARACTERS[id], nextId.current++)]);
-    try {
-      localStorage.setItem(STORAGE_KEY, id);
-    } catch { /* private mode may block storage */ }
-  }, [characterId, interrupt]);
-
   const toggleVoice = useCallback(() => {
     interrupt();
     setVoiceOn((v) => !v);
   }, [interrupt]);
 
-  return { character, selectCharacter, attach, messages, phase, progress, held, setHeld, setTyping, interim, notice, voiceOn, hasVoice, toggleVoice, micOn, toggleListen, send, interrupt, settings, updateSettings };
+  return { character, attach, messages, phase, progress, held, setHeld, setTyping, interim, notice, voiceOn, hasVoice, toggleVoice, micOn, toggleListen, send, interrupt, settings, updateSettings };
 }

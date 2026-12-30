@@ -8,20 +8,18 @@
  * математика не поймает: мёртвый WebGL, упавший импорт ассетов, разрыв
  * между персонажем и активным ригом.
  *
- * Сценарии разнесены по двум файлам, потому что переключение персонажа —
- * самая дорогая часть (заново грузятся все ассеты и поднимается новый риг),
- * а проверяет она только проводку состояния:
+ * Сценарии разнесены по файлам; переключение персонажей удалено вместе с
+ * Верой — единственный персонаж Мила на банке кадров:
  *
  *   npm run smoke          — приложение открылось, риг живой, голова поворачивается
- *   npm run smoke:switch   — туда-обратное переключение Мила <-> Вера
+ *   npm run smoke:barge    — перебивание голосом
  *
  * Подводные камни, на которых первая версия давала ложные результаты:
- *  1) читать канвас через drawImage нельзя — FaceRig берёт контекст без
+ *  1) читать канвас через drawImage нельзя — риг берёт контекст без
  *     preserveDrawingBuffer, и после композитинга буфер пуст (mean=0).
  *     Поэтому сравниваем настоящие скриншоты канваса побайтно.
- *  2) window.faceRig/robotRig живут до перезаписи конструктором: после смены
- *     персонажа хэндл может указывать на утилизированный риг с остановленным
- *     rAF, и поза «не двигается». Перед каждым переключением зануляем оба.
+ *  2) window.faceRig живёт до перезапуска: хэндл может указывать на
+ *     утилизированный риг с остановленным rAF, и поза «не двигается».
  *  3) в page.evaluate/waitForFunction нельзя передавать код строкой: Playwright
  *     вычисляет строку как выражение, "() => ..." становится объектом-функцией,
  *     он truthy всегда — ожидание resolve'ится мгновенно, а стрелка не вызывается.
@@ -134,7 +132,6 @@ export async function openPage(url, init = "") {
   if (init) await page.addInitScript(init);
   await page.goto(url, { waitUntil: "domcontentloaded" });
   await page.waitForSelector("canvas", { timeout: 20000 });
-  await page.waitForSelector(".character-option", { timeout: 20000 });
   return { browser, page, errors };
 }
 
@@ -203,26 +200,6 @@ export async function waitForAgent(page) {
     .waitForFunction(() => !!window.faceAgent, null, { timeout: 20000 })
     .then(() => true)
     .catch(() => false);
-}
-
-/** Переключает персонажа кнопкой в шапке и ждёт его риг. */
-export async function selectCharacter(page, label, handle) {
-  await page.evaluate(() => {
-    window.faceRig = null;
-    window.robotRig = null;
-  });
-  const clicked = await page.evaluate((text) => {
-    const btn = [...document.querySelectorAll(".character-option")].find((b) =>
-      b.textContent?.trim().toLowerCase().startsWith(text),
-    );
-    if (!btn) return false;
-    btn.click();
-    return true;
-  }, label);
-  if (!clicked) return false;
-  const ok = await waitForRig(page, handle);
-  await page.waitForTimeout(400);
-  return ok;
 }
 
 const setPhase = ([p, h, m]) => {

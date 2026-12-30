@@ -1,14 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { CHARACTERS, type CharacterId } from "../characters";
+import { CHARACTERS } from "../characters";
 import type { FaceController } from "./FaceController";
-import { FaceRig } from "./FaceRig";
 import { FrameRig } from "./FrameRig";
-import { RobotRig } from "./RobotRig";
-import { BUNDLES } from "./rigBundle";
 
-type Props = { characterId: CharacterId; onReady: (rig: FaceController | null) => void; label: string };
+type Props = { onReady: (rig: FaceController | null) => void; label: string };
 
-export function AgentFace({ characterId, onReady, label }: Props) {
+export function AgentFace({ onReady, label }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [live, setLive] = useState(false);
 
@@ -17,14 +14,9 @@ export function AgentFace({ characterId, onReady, label }: Props) {
     let rig: FaceController | null = null;
     setLive(false);
     try {
-      // Мила — банк живых кадров (настоящий объём при повороте), Вера — mesh,
-      // персонаж без бандла — 2D-патчи RobotRig.
-      rig =
-        characterId === "mila"
-          ? new FrameRig(ref.current!)
-          : BUNDLES[characterId]
-            ? new FaceRig(ref.current!, BUNDLES[characterId])
-            : new RobotRig(ref.current!);
+      // Единственный путь — банк живых кадров Милы; mesh и патчи удалены
+      // вместе с Верой (запасные пути больше не нужны).
+      rig = new FrameRig(ref.current!);
       const instance = rig;
       instance.start()
         .then(() => {
@@ -43,11 +35,11 @@ export function AgentFace({ characterId, onReady, label }: Props) {
       rig?.dispose();
       onReady(null);
     };
-  }, [characterId, onReady]);
+  }, [onReady]);
 
   return (
     <div className="face-media" role="img" aria-label={label}>
-      <img src={CHARACTERS[characterId].portrait} alt="" />
+      <img src={CHARACTERS.mila.portrait} alt="" />
       <canvas ref={ref} style={{ opacity: live ? 1 : 0 }} />
     </div>
   );

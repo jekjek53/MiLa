@@ -1,7 +1,6 @@
 import { useState } from "react";
-import { ArrowLeftRight, Maximize2, Minimize2, SlidersHorizontal, Volume2, VolumeX } from "lucide-react";
+import { Maximize2, Minimize2, SlidersHorizontal, Volume2, VolumeX } from "lucide-react";
 import { useAgent, type Phase } from "./agent/useAgent";
-import { CharacterPicker } from "./components/CharacterPicker";
 import { Composer } from "./components/Composer";
 import { Messages } from "./components/Messages";
 import { MoodStrip } from "./components/MoodStrip";
@@ -26,14 +25,9 @@ export default function App() {
     <div className={compact ? "app is-compact" : "app"} data-character={a.character.id}>
       <section className="face" aria-label={`Портрет персонажа ${a.character.name}`}>
         <AgentFace
-          key={a.character.id}
-          characterId={a.character.id}
           onReady={a.attach}
           label={`${a.character.name}, голосовой агент`}
         />
-        <div className="face-topbar">
-          <CharacterPicker selected={a.character.id} onSelect={a.selectCharacter} />
-        </div>
         <div className="face-tools">
           <MoodStrip held={a.held} onChange={a.setHeld} />
         </div>
@@ -52,14 +46,6 @@ export default function App() {
             </div>
           </div>
           <div className="relative ml-auto flex shrink-0 gap-1">
-            <button
-              className="icon-btn compact-switch"
-              onClick={() => a.selectCharacter(a.character.id === "vera" ? "mila" : "vera")}
-              aria-label={`Сменить персонажа на ${a.character.id === "vera" ? "Милу" : "Веру"}`}
-              title="Сменить персонажа"
-            >
-              <ArrowLeftRight size={20} />
-            </button>
             <button className="icon-btn" onClick={a.toggleVoice} aria-pressed={muted} aria-label={muted ? "Включить голос" : "Выключить голос"} title={muted ? "Включить голос" : "Выключить голос"}>
               {muted ? <VolumeX size={20} /> : <Volume2 size={20} />}
             </button>
