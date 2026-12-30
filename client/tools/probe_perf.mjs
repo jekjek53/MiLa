@@ -2,9 +2,14 @@
 // Диагностика тормозов: FPS рига, перезагрузки страницы, загрузки кадров.
 //   node tools/probe_perf.mjs
 import { chromium } from "playwright";
+import { mockBackend } from "./backend_mock.mjs";
 
-const browser = await chromium.launch({ channel: "chrome" });
+const CHANNEL = process.env.CHANNEL || undefined;
+const APP = process.env.APP_URL || "http://localhost:5173/";
+
+const browser = await chromium.launch({ channel: CHANNEL });
 const page = await browser.newPage({ viewport: { width: 900, height: 1000 } });
+if (!process.env.LIVE_BACKEND) await mockBackend(page);
 const logs = [];
 page.on("console", (m) => logs.push(`[${m.type()}] ${m.text()}`));
 page.on("pageerror", (e) => logs.push(`[pageerror] ${e}`));
@@ -13,7 +18,7 @@ page.on("pageerror", (e) => logs.push(`[pageerror] ${e}`));
 let loads = 0;
 page.on("load", () => loads++);
 
-await page.goto("http://localhost:5173/", { waitUntil: "domcontentloaded" });
+await page.goto(APP, { waitUntil: "domcontentloaded" });
 await page.waitForSelector("canvas", { timeout: 30000 });
 await page.waitForTimeout(3000);
 

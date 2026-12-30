@@ -2,13 +2,18 @@
 // Пробник рывков: как часто и насколько далеко прыгает выбор кадра при живой речи.
 //   node tools/probe_jumps.mjs
 import { chromium } from "playwright";
+import { mockBackend } from "./backend_mock.mjs";
 
-const browser = await chromium.launch({ channel: "chrome" });
+const CHANNEL = process.env.CHANNEL || undefined;
+const APP = process.env.APP_URL || "http://localhost:5173/";
+
+const browser = await chromium.launch({ channel: CHANNEL });
 const page = await browser.newPage({ viewport: { width: 900, height: 1000 } });
+if (!process.env.LIVE_BACKEND) await mockBackend(page);
 const logs = [];
 page.on("console", (m) => logs.push(`[${m.type()}] ${m.text()}`));
 page.on("pageerror", (e) => logs.push(`[pageerror] ${e}`));
-await page.goto("http://localhost:5173/", { waitUntil: "domcontentloaded" });
+await page.goto(APP, { waitUntil: "domcontentloaded" });
 await page.waitForSelector("canvas", { timeout: 30000 });
 await page.waitForTimeout(2500);
 

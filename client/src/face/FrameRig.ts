@@ -70,7 +70,10 @@ export class FrameRig implements FaceController {
   private mouthLag = 0;
   private lastFarJump = -1;
   private cache = new Map<string, HTMLImageElement>();
-  private inflight = new Set<string>();
+  /** незавершённые загрузки: повторный запрос ждёт тот же промис, а не отказывает */
+  private loading = new Map<string, Promise<boolean>>();
+  /** догрузка идёт одним циклом (см. prefetch) */
+  private prefetching = false;
   /**
    * Веса осей при выборе во время речи: рот (и ширина — трубочка/улыбка)
    * первичен, поза/брови могут «плыть» без ущерба — а вот губы не в такт с
@@ -318,7 +321,7 @@ export class FrameRig implements FaceController {
   }
 
   private async switchTo(i: number) {
-    const ok = await this.ensure(i);
+    const ok = await this.ensure(i, "high");
     if (!ok || this.dead) {
       if (!ok) this.stats.miss++; // кадр не сменился — мимика залипла
       return;
@@ -329,7 +332,14 @@ export class FrameRig implements FaceController {
     void this.prefetch();
   }
 
-  private async ensure(i: number): Promise<boolean> {
+  /**
+   * Кадр для показа. `prio` — приоритет сети: нужный сейчас кадр «high»,
+   * догрузка «low». Причина: догрузка и смена кадра шли одной очередью сетевых
+   * запросов; при шести соединениях HTTP/1.1 нужный кадр ждал в хвосте
+   * (замер probe_stall: смена кадра p95 36–92 мс, максимум 109 мс — рот
+   * залипал на кадре).
+   */
+  private async ensure(i: number, prio: "high" | "low" = "high"): Promise<boolean> {
     const bank = this.bank;
     if (!bank || !bank.frames[i]) return false;
     const name = bank.frames[i].f;
@@ -341,31 +351,40 @@ export class FrameRig implements FaceController {
       this.evict();
       return true;
     }
-    if (this.inflight.has(name)) return false;
-    this.inflight.add(name);
+    // Уже грузится (догрузкой): ждём тот же промис. Раньше тут возвращали
+    // false — смена срывалась, мимика залипала до следующего выбора (~55 мс).
+    const pending = this.loading.get(name);
+    if (pending) return pending;
+    const job = this.load(name, prio);
+    this.loading.set(name, job);
     try {
-      const img = new Image();
-      img.decoding = "async";
-      const loaded = new Promise<boolean>((ok) => {
-        img.onload = () => ok(true);
-        img.onerror = () => ok(false);
-      });
-      img.src = `${this.base}/${name}`;
-      if (!(await loaded)) return false;
-      // decode() до зачисления в кэш: иначе первый drawImage декодирует кадр
-      // прямо в кадре анимации — это и есть видимое «рот опоздал на полслова».
-      // Но ждём не больше 8 мс: моргание живёт ~40 мс, и полное ожидание
-      // декодирования сдвигало смену кадра за окно, из-за чего статистика
-      // blinkPicks промахивалась (smoke «моргание выбирает кадр закрытых
-      // глаз» падал). Декодирование продолжается в фоне.
-      const decoded = img.decode().catch(() => undefined);
-      await Promise.race([decoded, new Promise((r) => setTimeout(r, 8))]);
-      this.cache.set(name, img);
-      this.evict();
-      return true;
+      return await job;
     } finally {
-      this.inflight.delete(name);
+      this.loading.delete(name);
     }
+  }
+
+  private async load(name: string, prio: "high" | "low"): Promise<boolean> {
+    const img = new Image();
+    img.decoding = "async";
+    img.fetchPriority = prio;
+    const loaded = new Promise<boolean>((ok) => {
+      img.onload = () => ok(true);
+      img.onerror = () => ok(false);
+    });
+    img.src = `${this.base}/${name}`;
+    if (!(await loaded)) return false;
+    // decode() до зачисления в кэш: иначе первый drawImage декодирует кадр
+    // прямо в кадре анимации — это и есть видимое «рот опоздал на полслова».
+    // Но ждём не больше 8 мс: моргание живёт ~40 мс, и полное ожидание
+    // декодирования сдвигало смену кадра за окно, из-за чего статистика
+    // blinkPicks промахивалась (smoke «моргание выбирает кадр закрытых
+    // глаз» падал). Декодирование продолжается в фоне.
+    const decoded = img.decode().catch(() => undefined);
+    await Promise.race([decoded, new Promise((r) => setTimeout(r, 8))]);
+    this.cache.set(name, img);
+    this.evict();
+    return true;
   }
 
   /** Не держим больше 64 декодированных кадров (~274 МБ пикселей): при 32
@@ -382,25 +401,45 @@ export class FrameRig implements FaceController {
   }
 
   /**
-   * Догрузка вокруг текущего кадра: окно выбора ±10 шагает в обе стороны,
-   * поэтому грузим и назад тоже, и параллельно — прежний цикл «только
-   * вперёд, по одному, с паузой 30 мс» оставлял позади пустой кэш, и каждый
-   * шаг назад ждал сеть (мимика «тормозит»).
+   * Догрузка вокруг текущего кадра. Один цикл за раз: раньше каждая смена
+   * кадра запускала свой (до 6 параллельных циклов и 12 картинок в полёте,
+   * замер probe_stall), и они забивали сеть, из которой ждал нужный кадр.
+   * Цикл сам перечитывает `cur`, если тот сдвинулся во время загрузки.
    */
   private async prefetch() {
+    if (!this.bank || this.prefetching) return;
+    this.prefetching = true;
+    try {
+      let warmed = -1;
+      while (this.bank && !this.dead && warmed !== this.cur) {
+        warmed = this.cur;
+        await this.warm(warmed);
+      }
+    } finally {
+      this.prefetching = false;
+    }
+  }
+
+  /** Ближние к центру кадры — первыми (выбор шагает на соседние), по два за раз. */
+  private async warm(center: number) {
     const bank = this.bank;
     if (!bank) return;
-    const from = Math.max(0, this.cur - 14);
-    const to = Math.min(bank.frames.length - 1, this.cur + 16);
-    let jobs: Promise<boolean>[] = [];
-    for (let i = from; i <= to; i++) {
-      jobs.push(this.ensure(i));
-      if (jobs.length >= 4) {
-        await Promise.all(jobs);
-        jobs = [];
+    const todo: number[] = [];
+    for (let d = 0; d <= 16; d++) {
+      for (const i of d === 0 ? [center] : [center + d, center - d]) {
+        if (i < 0 || i >= bank.frames.length) continue;
+        if (i > center + 16 || i < center - 14) continue;
+        if (!this.cache.has(bank.frames[i].f)) todo.push(i);
       }
     }
-    if (jobs.length) await Promise.all(jobs);
+    let k = 0;
+    const worker = async () => {
+      // смена центра — цикл выходит, prefetch запустит новый проход
+      while (k < todo.length && !this.dead && center === this.cur) {
+        await this.ensure(todo[k++], "low");
+      }
+    };
+    await Promise.all([worker(), worker()]);
   }
 
   private draw() {
