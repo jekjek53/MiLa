@@ -32,7 +32,12 @@ export class FrameRig implements FaceController {
   private started = false;
   private last = 0;
   time = 0;
-  stats = { nods: 0, blinkPicks: 0, /** смена кадра отложена: картинка ещё грузилась */ miss: 0, /** ротовых побегов за сессию */ escapes: 0 };
+  stats = {
+    nods: 0, blinkPicks: 0,
+    /** смена кадра отложена: картинка ещё грузилась и подменить нечем */ miss: 0,
+    /** ротовых побегов за сессию */ escapes: 0,
+    /** точный кадр ещё грузился: показан лучший уже загруженный рядом */ fallbacks: 0,
+  };
   /** флаг для смоука: гасит случайный дрейф при замере позы */
   calmMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -248,18 +253,12 @@ export class FrameRig implements FaceController {
     this.nextSelect -= dt;
     if (this.nextSelect <= 0) {
       this.nextSelect = 0.055;
-      const next = pick(
-        this.bank,
-        this.cur,
-        this.zCur,
-        10,
-        0.55,
-        this.blinkT >= 0
-          ? FrameRig.BLINK_WEIGHTS
-          : talking
-            ? FrameRig.TALK_WEIGHTS
-            : undefined,
-      );
+      const weights = this.blinkT >= 0
+        ? FrameRig.BLINK_WEIGHTS
+        : talking
+          ? FrameRig.TALK_WEIGHTS
+          : undefined;
+      const next = pick(this.bank, this.cur, this.zCur, 10, 0.55, weights);
       if (next !== this.cur) {
         const d = this.bank.dims.length;
         const far = Math.abs(next - this.cur) > 10;
@@ -289,7 +288,7 @@ export class FrameRig implements FaceController {
             this.lastFarJump = this.time;
             this.stats.escapes++;
           }
-          void this.switchTo(next);
+          void this.switchTo(next, this.zCur, weights);
         } else {
           // Прыжок дальше окна должен быть устойчивым решением: замер
           // (probe_jumps) показал паттерн +527 → −524 каждые ~150 мс —
@@ -303,7 +302,7 @@ export class FrameRig implements FaceController {
           }
           if (this.farVotes >= 3) {
             this.farVotes = 0;
-            void this.switchTo(next);
+            void this.switchTo(next, this.zCur, weights);
           }
         }
       } else {
@@ -320,16 +319,73 @@ export class FrameRig implements FaceController {
     if (this.fade < 1) this.fade = Math.min(1, this.fade + dt / 0.11);
   }
 
-  private async switchTo(i: number) {
+  /**
+   * Смена кадра. Если точный кадр уже в кэше — показываем его сразу. Если нет,
+   * не ждём сеть (в Edge загрузка кадра 130–240 мс — столько рот стоял бы на
+   * старом кадре): догружаем точный в фоне и показываем лучший уже декодированный
+   * кадр рядом с текущим. Следующий выбор (55 мс) заберёт точный, когда он
+   * придёт. Моргание не трогаем: там решают глаза, а подмена открытым кадром
+   * сорвала бы blinkPicks.
+   */
+  private async switchTo(i: number, z: number[] = this.zCur, weights?: number[]) {
+    if (!this.bank || this.dead) return;
+    const exact = this.cache.has(this.bank.frames[i].f);
+    if (!exact && this.blinkT < 0) {
+      const alt = this.bestCached(z, weights);
+      if (alt >= 0) {
+        this.stats.fallbacks++;
+        void this.ensure(i, "high"); // точный кадр — в фоне, в следующий выбор его возьмём
+        this.show(alt);
+        return;
+      }
+    }
     const ok = await this.ensure(i, "high");
     if (!ok || this.dead) {
       if (!ok) this.stats.miss++; // кадр не сменился — мимика залипла
       return;
     }
+    this.show(i);
+  }
+
+  private show(i: number) {
+    if (i === this.cur) return;
     this.prev = this.cur;
     this.cur = i;
     this.fade = 0;
     void this.prefetch();
+  }
+
+  /**
+   * Лучший уже загруженный кадр в окне ±10 вокруг текущего (то же видео — как в
+   * pick), если он лучше текущего по тем же весам. -1 — подменить нечем.
+   */
+  private bestCached(z: number[], weights?: number[]): number {
+    const bank = this.bank;
+    if (!bank) return -1;
+    const d = bank.dims.length;
+    const score = (i: number) => {
+      let s = 0;
+      for (let j = 0; j < d; j++) {
+        const dz = bank.zs[i * d + j] - z[j];
+        s += dz * dz * (weights?.[j] ?? 1);
+      }
+      return s;
+    };
+    const src = bank.frames[this.cur]?.src;
+    let best = -1;
+    let bestS = score(this.cur);
+    const from = Math.max(0, this.cur - 10);
+    const to = Math.min(bank.frames.length - 1, this.cur + 10);
+    for (let i = from; i <= to; i++) {
+      if (i === this.cur || bank.frames[i].src !== src) continue;
+      if (!this.cache.has(bank.frames[i].f)) continue;
+      const s = score(i);
+      if (s < bestS) {
+        bestS = s;
+        best = i;
+      }
+    }
+    return best;
   }
 
   /**

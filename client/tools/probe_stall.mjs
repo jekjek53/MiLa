@@ -52,12 +52,14 @@ await page.evaluate(() => {
     st.switch.push(performance.now() - t);
   };
   // сколько циклов догрузки идут одновременно и сколько картинок в полёте
+  // считаем реальные одновременные проходы догрузки (warm), а не вызовы prefetch():
+  // вызовы, которые сразу выходят по флагу, раньше искажали число «циклов»
   st.pfMax = 0; st.pfNow = 0; st.inflightMax = 0;
-  const origPf = r.prefetch.bind(r);
-  r.prefetch = async () => {
+  const origWarm = r.warm.bind(r);
+  r.warm = async (c) => {
     st.pfNow++;
     st.pfMax = Math.max(st.pfMax, st.pfNow);
-    try { return await origPf(); } finally { st.pfNow--; }
+    try { return await origWarm(c); } finally { st.pfNow--; }
   };
   const sampleInflight = () => {
     st.inflightMax = Math.max(st.inflightMax, r.loading.size);
@@ -108,6 +110,8 @@ const s = await page.evaluate(() => {
     switchMs: { n: st.switch.length, p50: q(st.switch, 0.5), p95: q(st.switch, 0.95), max: q(st.switch, 1) },
     networkLoads: st.load.filter((x) => x.ms > 1).length,
     prefetchLoopsMax: st.pfMax,
+    switchOver100: st.switch.filter((x) => x > 100).length,
+    fallbacks: window.faceRig.stats.fallbacks,
     inflightMax: st.inflightMax,
     missCounter: window.faceRig.stats.miss,
     cache: window.faceRig.cache.size,
