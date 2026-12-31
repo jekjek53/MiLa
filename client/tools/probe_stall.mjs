@@ -46,10 +46,15 @@ await page.evaluate(() => {
   // время смены кадра целиком (это и есть «рот застрял на кадре»)
   const origSwitch = r.switchTo.bind(r);
   st.switch = [];
-  r.switchTo = async (i) => {
+  st.slow = [];
+  r.switchTo = async (i, ...rest) => {
     const t = performance.now();
-    await origSwitch(i);
-    st.switch.push(performance.now() - t);
+    // что известно о цели до ожидания: в дальнем наборе ли, далеко ли, в кэше ли
+    const before = { ahead: (r.ahead ?? []).includes(i), dist: i - r.cur, cached: r.cache.has(r.bank.frames[i].f) };
+    await origSwitch(i, ...rest);
+    const dt = performance.now() - t;
+    st.switch.push(dt);
+    if (dt > 50) st.slow.push({ ms: Math.round(dt), ...before });
   };
   // сколько циклов догрузки идут одновременно и сколько картинок в полёте
   // считаем реальные одновременные проходы догрузки (warm), а не вызовы prefetch():
@@ -111,6 +116,7 @@ const s = await page.evaluate(() => {
     networkLoads: st.load.filter((x) => x.ms > 1).length,
     prefetchLoopsMax: st.pfMax,
     switchOver100: st.switch.filter((x) => x > 100).length,
+    slow: st.slow,
     fallbacks: window.faceRig.stats.fallbacks,
     inflightMax: st.inflightMax,
     missCounter: window.faceRig.stats.miss,
