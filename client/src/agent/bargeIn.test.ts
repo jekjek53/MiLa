@@ -99,6 +99,20 @@ describe("isVerbatimRun — эхо, которое ещё не отмечено 
     expect(isVerbatimRun("вопрос погода", REPLY)).toBe(false);
     expect(isVerbatimRun("про жизнь", REPLY)).toBe(true);
   });
+
+  it("последнее слово может прийти обрезанным на паузе", () => {
+    // Так распознавание и режет: «с наступившим» → «с насту», «запомню» → «запо»
+    expect(isVerbatimRun("это ми", REPLY)).toBe(true);
+    expect(isVerbatimRun("с насту", "С наступившим Новым годом, Мила на связи!")).toBe(true);
+    expect(isVerbatimRun("ладно запо", "Ладно, запомню.")).toBe(true);
+    expect(isVerbatimRun("спасибо ж", "Спасибо, Женя, и тебе с Новым годом!")).toBe(true);
+  });
+
+  it("обрезка последнего слова не делает эхом чужую фразу", () => {
+    expect(isVerbatimRun("это вы", REPLY)).toBe(false);
+    expect(isVerbatimRun("выключи с", REPLY)).toBe(false);
+    expect(isVerbatimRun("с насту", REPLY)).toBe(false);
+  });
 });
 
 describe("самопрерывание: регрессия на Edge/Edgle без boundary-событий", () => {
@@ -142,6 +156,12 @@ describe("isEchoReply — хвост озвучки, пришедший в ми�
   it("одиночное слово не считается эхом, даже если оно в реплике", () => {
     expect(isEchoReply("голосом", TAIL)).toBe(false);
     expect(isEchoReply("привет", "Привет! Рад вас слышать.")).toBe(false);
+  });
+
+  it("хвост, обрезанный распознаванием посреди слова, тоже эхо", () => {
+    expect(isEchoReply("поговорите со м", "", { reply: TAIL })).toBe(true);
+    expect(isEchoReply("я на связ", "", { reply: TAIL })).toBe(true);
+    expect(isEchoReply("расскажи шутку", "", { reply: TAIL })).toBe(false);
   });
 
   it("до первой озвучки фильтр ничего не отсекает", () => {

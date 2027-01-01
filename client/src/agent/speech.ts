@@ -184,10 +184,11 @@ export class Speaker {
     // последовательно (~2.4 с), поэтому сегмент 0 обязан уйти первым — иначе
     // он ждёт в очереди за остальными и рот простаивает. Ошибки гасятся здесь,
     // в oneExternal тот же промис придёт из кэша.
+    // Не больше двух одновременно: вспышка из пяти POST подряд на один
+    // провайдер получает 429, а после неё фраза молча уходит браузерным
+    // голосом — голос меняется посреди ответа.
     if (voiced && ttsProvider !== "browser") {
-      void Promise.all(
-        segments.map((s) => this.audioUrl(s.text, ttsProvider).catch(() => null)),
-      );
+      void this.prefetchPool(segments.map((s) => s.text), ttsProvider, 2);
     }
     const finish = (ok: boolean) => {
       if (this.running && id === this.run) {
@@ -225,6 +226,20 @@ export class Speaker {
     if (id !== this.run) return finish(false);
     h.onMouth(null);
     return finish(true);
+  }
+
+  /** Очередь префетча: первый сегмент уходит сразу, остальные — в пределах
+   *  `limit` одновременных запросов. */
+  private async prefetchPool(texts: string[], provider: TtsProvider, limit: number): Promise<void> {
+    const queue = [...texts];
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        const text = queue.shift();
+        if (text === undefined) return;
+        await this.audioUrl(text, provider).catch(() => null);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, limit) }, () => worker()));
   }
 
   /** Аудио с нашего бота (/api/tts); кэшируется по тексту, повторный запрос

@@ -80,7 +80,11 @@ export function isVerbatimRun(candidate: string, text: string, minShare = 0.8): 
     let t = s;
     let gaps = 0;
     while (i < cw.length && t < tw.length) {
-      if (tw[t] === cw[i]) {
+      // Распознавание рвёт фразу на паузе: из «с наступившим» в микрофон
+      // приходит «с насту», и точное сравнение такого хвоста не пропускает.
+      // Поэтому последнее слово кандидата может быть началом слова ответа.
+      const last = i === cw.length - 1;
+      if (tw[t] === cw[i] || (last && cw[i].length >= 1 && tw[t].startsWith(cw[i]))) {
         hit++;
         i++;
         t++;

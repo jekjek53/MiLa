@@ -106,12 +106,20 @@ async def _tts_elevenlabs(text: str) -> tuple[bytes, str]:
         "input": text,
         "response_format": "mp3",
     }
+    # Сегменты ответа уходят к TTS вспышкой, и провайдер отвечает 429.
+    # Один короткий повтор дешевле, чем молчаливый откат на браузерный голос:
+    # сменившийся посреди фразы голос слышно, а границы слов в нём теряются.
     async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
-        response = await client.post(
-            f"{SPRUTDOCK_BASE_URL}/audio/speech",
-            headers={"Authorization": f"Bearer {key}"},
-            json=payload,
-        )
+        for attempt in range(2):
+            response = await client.post(
+                f"{SPRUTDOCK_BASE_URL}/audio/speech",
+                headers={"Authorization": f"Bearer {key}"},
+                json=payload,
+            )
+            if response.status_code != 429:
+                break
+            logger.warning(f"ElevenLabs 429, повтор через 1 с (попытка {attempt + 1})")
+            await asyncio.sleep(1.0)
     if response.status_code != 200:
         raise RuntimeError(f"ElevenLabs {response.status_code}: {response.text[:300]}")
     return response.content, "audio/mpeg"
