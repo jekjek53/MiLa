@@ -84,8 +84,8 @@ npm run dev               # http://localhost:5173, сервер ищется н�
 | workflow | когда | что проверяет |
 |---|---|---|
 | `.github/workflows/ci.yml` | каждый push и PR | `tsc`, юниты клиента, `ruff` и `pytest` сервера (~1 мин) |
-| `.github/workflows/face.yml` | push в `main`, PR, вручную | смоуки на Chromium Playwright; скриншоты — артефактом. **Известно:** шаг `smoke:switch` ещё стоит в workflow, скрипта уже нет, шаг падает |
-| `.github/workflows/nightly.yml` | 03:30 UTC | амплитуда рта по банку, сборка бандла с каталогом `bank/mila`, воспроизводимость билдера. **Известно:** шаг проверки текстур прежнего персонажа ссылается на удалённые `client/src/assets/face/` |
+| `.github/workflows/face.yml` | push в `main`, PR, вручную | смоуки на Chromium Playwright: лицо и перебивание; скриншоты — артефактом |
+| `.github/workflows/nightly.yml` | 03:30 UTC | амплитуда рта по банку и сборка бандла с каталогом `bank/mila` |
 
 Репозиторий публичный, поэтому раннеры GitHub бесплатны и без лимита минут.
 Ночной контур — это способ не спорить «живая она или нет» на глаз: он пишет в

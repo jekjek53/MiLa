@@ -302,9 +302,7 @@ WebRTC-дуплекса (браузерный STT вместо них). Тест
   1. `headTurn.ts` не подключён к продукту (тесты есть): либо подключить, либо
      удалить вместе с тестом;
   2. остатки mesh-пути: `client/src/assets/mila/`, `client/src/assets/robot/patches.json`,
-     `client/tools/vera/`, `build_face_rig.py`, `build_rig.py` — решить, что удалить;
-  3. CI: `face.yml` вызывает `smoke:switch`, `nightly.yml` ссылается на
-     `client/src/assets/face/` — правка workflow отдельным коммитом.
+     `client/tools/vera/`, `build_face_rig.py`, `build_rig.py` — решить, что удалить.
 - Каскад (STT → LLM → TTS поверх SmallWebRTC) удалён из `main`. Код лежит в ветке
   `archive/pipecat` на origin — читать можно, возвращать в продукт не нужно:
   клиент к нему не обращался никогда.

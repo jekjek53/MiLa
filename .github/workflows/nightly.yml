@@ -138,33 +138,3 @@ jobs:
             vite-tail.log
           retention-days: 30
           if-no-files-found: warn
-
-  reproducible:
-    name: текстуры Веры воспроизводимы
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pip install --disable-pip-version-check numpy scipy opencv-python-headless mediapipe
-      - name: пересобрать и сравнить с коммитом
-        # continue-on-error: байтовая идентичность зависит от версий cv2 и
-        # MediaPipe, которых в uv.lock нет. Падать из-за этого нечестно, но
-        # молча расход grows — тоже плохо: видно будет в summary.
-        continue-on-error: true
-        run: |
-          python client/tools/build_face_rig.py client/tools/vera /tmp/vera
-          {
-            echo '## Билдер против закоммиченных текстур'
-            echo '```'
-            for f in rig.json aa.jpg lut.jpg mouth.jpg teeth.png; do
-              if cmp -s "client/src/assets/face/$f" "/tmp/vera/$f"; then
-                echo "OK    $f"
-              else
-                echo "РАЗЛИЧАЕТСЯ $f"
-              fi
-            done
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
