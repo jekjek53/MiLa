@@ -31,6 +31,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # mediapipe грузит native-биндинги, которым нужен EGL/GL: без этих пакетов
+      # на раннере падает `OSError: libEGL.so.1` ещё до первого кадра
+      - name: системные библиотеки mediapipe
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1
       - name: зависимости инструментов лица
         # тот же набор, что у tools/bank_build.py и tools/measure_motion.py
         run: pip install --disable-pip-version-check numpy scipy opencv-python-headless mediapipe
@@ -94,6 +98,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: системные библиотеки mediapipe
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1
       - run: pip install --disable-pip-version-check numpy scipy opencv-python-headless mediapipe
       - name: сборка клиента
         working-directory: client
